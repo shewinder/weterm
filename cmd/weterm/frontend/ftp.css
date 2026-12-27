@@ -1,0 +1,21 @@
+.ftp button { border: 1px solid var(--line); border-radius: 4px; padding: 5px 9px; white-space: nowrap; justify-content: center; }
+.ftp button[aria-pressed=true] { color: var(--accent); background: #173b38; border-color: #338977; }
+.ftp { padding: 12px; border-left: 1px solid var(--line); background: var(--panel); overflow: auto; font-size: 12px; overflow-wrap: anywhere; }
+.ftp fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 9px; min-width: 0; }
+.ftp input, .ftp select { min-width: 0; font: inherit; padding: 6px; color: #e1eaf2; border: 1px solid #34404d; background: var(--canvas); border-radius: 4px; }
+.ftp label { display: flex; gap: 8px; align-items: center; }
+.ftp :disabled { opacity: .55; cursor: default; }
+.ftp-heading, .ftp-row, .ftp-switch { display: flex; align-items: center; gap: 7px; }
+.ftp-heading { margin-bottom: 16px; }
+.ftp-heading strong { font-size: 14px; margin-right: auto; }
+.ftp-heading button { font-size: 18px; padding: 0 7px; }
+.ftp-row { min-width: 0; padding: 4px 0; }
+.ftp-row :is(code, span, input, select) { min-width: 0; flex: 1; }
+.ftp small { display: block; margin-top: 4px; font-size: 11px; }
+.ftp-note { color: #e7bd7c; line-height: 1.65; padding: 6px 0; }
+.ftp .ftp-stop { margin: 8px 0; width: 100%; color: #ffbfaa; border-color: #835644; }
+.ftp-switch { padding: 14px 0 8px; border-top: 1px solid var(--line); margin-top: 14px; }
+.ftp-switch button:last-child:not([aria-pressed]) { margin-left: auto; }
+.ftp-log, .ftp-task { line-height: 1.6; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.ftp progress { width: 100%; height: 6px; accent-color: var(--accent); }
+.ftp p { color: #98aabf; }

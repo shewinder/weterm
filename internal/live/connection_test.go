@@ -1,0 +1,197 @@
+package live
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"fmt"
+	"golang.org/x/crypto/ssh"
+	"io"
+	"net"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestNegotiation(t *testing.T) {
+	tel := &telnet{cols: 255, rows: 24}
+	var data, reply []byte
+	for _, v := range []byte{'a', iac, will, echo, iac, will, echo, iac, do, ttype, iac, sb, ttype, 1, iac, se, iac, do, naws, iac, will, 99, iac, do, 88, iac, iac, 'b'} {
+		d, r := tel.decode([]byte{v})
+		data = append(data, d...)
+		reply = append(reply, r...)
+	}
+	want := []byte{iac, do, echo, iac, will, ttype, iac, sb, ttype, 0, 'V', 'T', '1', '0', '0', iac, se, iac, will, naws, iac, sb, naws, 0, 255, 255, 0, 24, iac, se, iac, dont, 99, iac, wont, 88}
+	if !bytes.Equal(data, []byte{'a', 255, 'b'}) || !bytes.Equal(reply, want) {
+		t.Fatal(data, reply)
+	}
+	if len(tel.resize(120, 40)) == 0 || len(tel.resize(120, 40)) != 0 {
+		t.Fatal("resize")
+	}
+}
+func fixture(t *testing.T) (net.Listener, Options) {
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	return l, Options{Protocol: "telnet", Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, Enter: "CRLF", Encoding: "GBK"}
+}
+func await(t *testing.T, tr *Terminal, needle string) Delta {
+	t.Helper()
+	end := time.Now().Add(4 * time.Second)
+	for {
+		d, err := tr.Exchange("", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(d.Output, needle) {
+			return d
+		}
+		if time.Now().After(end) {
+			t.Fatalf("missing %q: %+v", needle, d)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+func TestLoopbackTelnet(t *testing.T) {
+	l, o := fixture(t)
+	got := make(chan string, 1)
+	go func() {
+		c, e := l.Accept()
+		if e != nil {
+			return
+		}
+		defer c.Close()
+		c.SetDeadline(time.Now().Add(4 * time.Second))
+		c.Write([]byte{255, 251, 1, 0xc4})
+		c.Write([]byte{0xe3, 0xba, 0xc3})
+		p := make([]byte, 9)
+		_, e = io.ReadFull(c, p)
+		if e == nil {
+			got <- string(p)
+		}
+		c.Write([]byte("end"))
+	}()
+	tr, err := Connect(t.Context(), o, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	go tr.Run()
+	await(t, tr, "你好")
+	if _, err = tr.Exchange("你好\r", 0); err != nil {
+		t.Fatal(err)
+	}
+	await(t, tr, "end")
+	select {
+	case p := <-got:
+		if p != "\xff\xfd\x01\xc4\xe3\xba\xc3\r\n" {
+			t.Fatal([]byte(p))
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no bytes")
+	}
+}
+func TestSSHLoopback(t *testing.T) {
+	for _, match := range []bool{true, false} {
+		t.Run(strconv.FormatBool(match), func(t *testing.T) {
+			l, o := fixture(t)
+			o.Protocol = "ssh"
+			o.Enter = "CR"
+			o.Encoding = "UTF-8"
+			o.Username = "fixture"
+			o.Password = "local-only"
+			_, key, err := ed25519.GenerateKey(rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			signer, err := ssh.NewSignerFromKey(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			o.Fingerprint = ssh.FingerprintSHA256(signer.PublicKey())
+			if !match {
+				o.Fingerprint = "SHA256:" + strings.Repeat("A", 43)
+			}
+			var auth atomic.Bool
+			cfg := &ssh.ServerConfig{PasswordCallback: func(m ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) {
+				auth.Store(true)
+				if m.User() != o.Username || string(p) != o.Password {
+					return nil, fmt.Errorf("wrong test credentials")
+				}
+				return nil, nil
+			}}
+			cfg.AddHostKey(signer)
+			go func() {
+				c, e := l.Accept()
+				if e != nil {
+					return
+				}
+				defer c.Close()
+				c.SetDeadline(time.Now().Add(6 * time.Second))
+				sc, chans, req, e := ssh.NewServerConn(c, cfg)
+				if e != nil {
+					return
+				}
+				defer sc.Close()
+				go ssh.DiscardRequests(req)
+				incoming, ok := <-chans
+				if !ok {
+					return
+				}
+				ch, requests, e := incoming.Accept()
+				if e != nil {
+					return
+				}
+				defer ch.Close()
+				pty := false
+				for r := range requests {
+					switch r.Type {
+					case "pty-req":
+						pty = true
+						r.Reply(true, nil)
+					case "shell":
+						r.Reply(pty, nil)
+						ch.Write([]byte("ready> "))
+					case "window-change":
+						p := make([]byte, 4)
+						if _, e := io.ReadFull(ch, p); e == nil && string(p) == "abc\r" {
+							ch.Write([]byte("中文完成"))
+						}
+						ch.CloseWrite()
+						io.Copy(io.Discard, ch)
+						return
+					default:
+						r.Reply(false, nil)
+					}
+				}
+			}()
+			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+			defer cancel()
+			tr, err := Connect(ctx, o, func() {})
+			if !match {
+				if err == nil || auth.Load() || (!strings.Contains(err.Error(), "主机密钥已变化") && !strings.Contains(err.Error(), "指纹不匹配")) {
+					t.Fatal("expected pin rejection before password", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tr.Close()
+			go tr.Run()
+			v := await(t, tr, "ready>")
+			if err = tr.Resize(123, 37); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = tr.Exchange("abc\r", v.Revision); err != nil {
+				t.Fatal(err)
+			}
+			await(t, tr, "中文完成")
+		})
+	}
+}

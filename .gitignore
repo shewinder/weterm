@@ -1,0 +1,8 @@
+.tools/
+.desktop/
+node_modules/
+**/node_modules/
+**/dist/
+/dist/
+*.exe
+/prototype/

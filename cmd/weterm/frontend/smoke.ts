@@ -1,0 +1,199 @@
+import type { Terminal } from '@xterm/xterm'
+import { WeTermBridge as bridge, type Screen } from './adapter'
+import { addRecent, defaults, loadLibrary, parseTarget, profile, serialize } from './profiles'
+
+function check(ok: boolean, label: string) {
+  if (!ok) throw new Error(label)
+}
+
+async function wait(label: string, test: () => boolean | Promise<boolean>) {
+  const end = Date.now() + 5500
+  while (!(await test())) {
+    if (Date.now() > end) throw new Error(`Timed out: ${label}`)
+    await new Promise(done => setTimeout(done, 35))
+  }
+}
+
+function click(selector: string) {
+  const button = document.querySelector<HTMLButtonElement>(selector)
+  if (!button || button.disabled) throw new Error(`Button unavailable: ${selector}`)
+  button.click()
+}
+
+function input(selector: string, value: string) {
+  const field = document.querySelector<HTMLInputElement>(selector)!
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field,value)
+  field.dispatchEvent(new Event('input', {bubbles:true}))
+}
+
+async function openSimulation() {
+  click('.mcp-tool')
+  await wait('MCP menu', () => !!document.querySelector('dialog[open] .new-simulation'))
+  click('.new-simulation')
+}
+
+async function workspaceSmoke() {
+  await wait('start page', () => !!document.querySelector('.connection-form'))
+  check((await bridge.tabs()).length === 0, 'Unexpected startup tabs')
+  check(!document.querySelector('.control, article'), 'Lab UI leaked into start page')
+  await bridge.smokePreview('start')
+  const main = document.querySelector('main')!
+  main.style.width = '764px'
+  const form = document.querySelector('.connection-form')!
+  check(form.scrollWidth <= form.clientWidth && main.scrollWidth <= main.clientWidth, 'Compact workspace overflow')
+  main.style.width = ''
+  click('.protocol button:last-child')
+  await wait('SSH fields', () => document.querySelector<HTMLInputElement>('[name=port]')?.value === '22')
+  input('[name=host]', 'edge.example.test')
+  input('[name=password]', 'smoke-not-a-real-password')
+  click('.advanced')
+  await wait('profile settings', () => !!document.querySelector('[name=group]'))
+  input('[name=group]', 'Office')
+  input('[name=name]', 'Test edge')
+  await wait('profile entry', () => document.querySelector<HTMLInputElement>('[name=name]')?.value === 'Test edge')
+  click('[value=save]')
+  await wait('saved group', () => document.querySelector('.folder')?.textContent?.includes('Office') === true)
+  click('.entry-tools button:first-child')
+  await wait('favorite', () => !!document.querySelector('.entry-tools [aria-pressed=true]'))
+  click('.add')
+  await wait('reset host', () => document.querySelector<HTMLInputElement>('[name=host]')?.value === '')
+  click('[aria-label="我的收藏"]')
+  await wait('favorites panel', () => document.querySelector('h2')?.textContent === '我的收藏')
+  click('.row-main')
+  await wait('restore profile', () => document.querySelector<HTMLInputElement>('[name=host]')?.value === 'edge.example.test')
+  check(document.querySelector<HTMLInputElement>('[name=password]')?.value === '', 'Restored a password')
+  click('[aria-label="会话管理"]')
+  click('.add')
+  const target = parseTarget('ssh://[2001:db8::1]:2222')
+  check(target?.protocol === 'ssh' && target.port === 2222 && target.host === '2001:db8::1', 'IPv6 target')
+  check(!parseTarget('host:65536') && !parseTarget('user:pass@host'), 'Invalid target')
+  const secret = { ...profile({ id:'fixture', host:'test.local' }), password:'never-store-me' }
+  const encoded = serialize({saved:[secret],recent:addRecent([],secret),prefs:{...defaults,keepHistory:true}})
+  check(!encoded.includes('never-store-me') && loadLibrary(encoded).saved[0].host === 'test.local', 'Profile persistence')
+  click('.finder-button')
+  await wait('finder', () => !!document.querySelector('dialog[open] .finder input'))
+  input('.finder input','ssh://edge.example.test:3022')
+  await wait('SSH quick target', () => document.querySelector('.finder button')?.textContent?.includes('3022') === true)
+  click('.finder button')
+  await wait('prefill SSH connection', () => document.querySelector<HTMLInputElement>('[name=port]')?.value === '3022')
+  click('.add')
+  await wait('new Telnet connection', () => document.querySelector<HTMLInputElement>('[name=port]')?.value === '23')
+}
+
+async function screen(id: string, label: string, condition: (v: Screen) => boolean) {
+  await wait(`${id} ${label}`, async () => {
+    const v = await bridge.smokeScreen(id)
+    if (!v.rows) return false
+    check(!v.alternate && !/[\x1b\r]/.test(v.screen), 'Unexpected grid or control character')
+    const prompt = id + '> '
+    return v.screen.split('\n')[v.cursor_y] === prompt && v.cursor_x === prompt.length && condition(v)
+  })
+}
+
+// Drive xterm input and real tab buttons; assertions read Go's published copy.
+export async function runSmoke(terminals: Map<string, Terminal>) {
+  await workspaceSmoke()
+  await openSimulation()
+  const a = 'lab-01', b = 'lab-02'
+  const active = (id: string) => !!document.querySelector(`[data-pane="${id}"]:not([inert])`)
+  const focused = (id: string) => terminals.get(id)?.textarea === document.activeElement
+  await screen(a, 'initial prompt', v => v.screen.includes('local simulator'))
+  const first = terminals.get(a)!
+  check(!document.querySelector('article'), 'Diagnostics enabled by default')
+  click('.collapse')
+  await wait('collapse sidebar', () => !document.querySelector('.side-panel'))
+  click('.collapse')
+  await wait('restore sidebar', () => !!document.querySelector('.side-panel'))
+  first.textarea!.dispatchEvent(new KeyboardEvent('keydown', {key:'f', ctrlKey:true, bubbles:true}))
+  await wait('terminal search', () => !!document.querySelector('.term-search input'))
+  input('.term-search input','simulator')
+  await wait('match in xterm buffer', () => first.getSelection() === 'simulator')
+  click('.term-search button:last-child')
+  await wait('focus after search', () => focused(a))
+  for (const [key, expected] of [['+',16],['0',15]] as const) {
+    first.textarea!.dispatchEvent(new KeyboardEvent('keydown', {key, ctrlKey:true, bubbles:true}))
+    await wait('font resize', () => first.options.fontSize === expected)
+  }
+  check(terminals.get(a) === first, 'Appearance changes remounted the terminal')
+  await bridge.smokePreview('session')
+  const action = (name: string) => '[data-action="' + name + '"]'
+  const enabled = (name: string) => !!document.querySelector(action(name) + ':enabled')
+  first.input('echo handoff\r')
+  await screen(a, 'prior manual input', v => v.screen.includes('\nhandoff\n'))
+  await wait('simulated client', () => !!document.querySelector('.control select:enabled'))
+  const choice = document.querySelector<HTMLSelectElement>('.control select')!
+  choice.selectedIndex = 1
+  choice.dispatchEvent(new Event('change', {bubbles:true}))
+  await wait('offer enabled', () => enabled('offer'))
+  click(action('offer'))
+  await wait('offered', () => enabled('recall') && !!first.options.disableStdin)
+  await bridge.smokeClaim(a)
+  // Trigger a desktop refresh using the same control path as the live event.
+  await wait('client claimed', () => enabled('pause'))
+  click(action('pause'))
+  await wait('paused', () => enabled('resume'))
+  click(action('resume'))
+  await wait('resumed', () => enabled('pause'))
+  click(action('recall'))
+  await wait('manual control', () => !first.options.disableStdin && !!document.querySelector('.control select:enabled'))
+  check(terminals.get(a) === first, 'Terminal remounted on recall')
+  await screen(a, 'history after recall', v => v.screen.includes('\nhandoff\n'))
+  first.input('clear\r')
+  await screen(a, 'clear', v => v.cursor_y === 0 && v.screen.replace(/\n+$/, '') === 'lab-01> ')
+  first.input('echo 你好x\x7f\r')
+  await screen(a, 'backspace', v => v.cursor_y === 2 && v.screen.startsWith('lab-01> echo 你好\n你好\n'))
+  first.input('status\r')
+  await screen(a, 'ANSI', v => v.screen.includes('link  UP') && v.screen.includes('中文回显正常'))
+  first.input('echo scroll\r'.repeat(first.rows + 1) + 'echo last\r')
+  await screen(a, 'scroll', v => v.cursor_y === v.rows - 1 && v.screen.split('\n')[v.rows - 2] === 'last' && !v.screen.includes('中文回显正常'))
+  first.input('progress\r')
+  await openSimulation()
+  await screen(b, 'second prompt', v => active(b) && v.screen.includes('local simulator'))
+  terminals.get(b)!.input('echo isolated\r')
+  await screen(b, 'independent input', v => v.screen.includes('\nisolated\n'))
+  const before = await bridge.smokeScreen(b)
+  await screen(a, 'background progress', v => v.screen.includes('Progress 100%\nDone\n') && v.screen.split('Progress ').length === 2 && !v.screen.includes('isolated'))
+  const after = await bridge.smokeScreen(b)
+  check(active(b) && focused(b) && before.screen === after.screen && before.revision === after.revision, 'Background session interfered')
+  check(!!document.querySelector('[data-tab="lab-01"] .dot'), 'Missing unread indicator')
+  click('[data-tab="lab-01"]')
+  await wait('restore first tab', () => active(a) && !document.querySelector('[data-tab="lab-01"] .dot'))
+  check(terminals.get(a) === first, 'Tab remounted on activation')
+  click('[data-close="lab-02"]')
+  await wait('close background', () => active(a) && !terminals.has(b))
+  await openSimulation()
+  await screen('lab-03', 'third prompt', () => active('lab-03'))
+  click('[data-close="lab-03"]')
+  await wait('focus neighbor', () => active(a) && focused(a) && !terminals.has('lab-03'))
+  click('[data-close="lab-01"]')
+  await wait('close last tab', () => terminals.size === 0 && !!document.querySelector('.connection-form'))
+  check((await bridge.listSessions()).length === 0, 'Go sessions leaked')
+  await openSimulation()
+  await screen('lab-04', 'fresh tab', v => active('lab-04') && !v.screen.includes('Done'))
+
+  click('.ftp-toggle')
+  await wait('loopback option', () => !!document.querySelector('.ftp select option[value="127.0.0.1"]'))
+  await bridge.smokePreview('ftp')
+  const ip = document.querySelector<HTMLSelectElement>('.ftp select')!
+  ip.value = '127.0.0.1'
+  ip.dispatchEvent(new Event('change', { bubbles: true }))
+  check(!document.querySelector<HTMLInputElement>('.ftp input[type="checkbox"]')?.checked, 'FTP must default to read-only')
+  click('.ftp input[readonly] + button')
+  await wait('FTP fixture folder', () => !!document.querySelector('.ftp .connect:enabled'))
+  click('.ftp .connect')
+  await wait('FTP start', () => !!document.querySelector('.ftp-stop:enabled'))
+  const ftp = await bridge.ftpStatus()
+  check(ftp.running && ftp.config.ip === '127.0.0.1' && !ftp.config.upload, 'Wrong FTP configuration')
+  click('.ftp-heading button')
+  await wait('FTP background indicator', () => !!document.querySelector('.ftp-toggle[data-running="true"][aria-expanded="false"]'))
+  click('.ftp-toggle')
+  await wait('FTP reopened', () => !!document.querySelector('.ftp-stop:enabled'))
+  click('.ftp-stop')
+  await wait('FTP shutdown', () => !!document.querySelector('.ftp-toggle[data-running="false"]'))
+  check(!(await bridge.ftpPassword()), 'FTP password not cleared')
+  click('.ftp-heading button')
+  click('.entry-tools [aria-label="删除会话配置"]')
+  await wait('delete confirmation', () => !!document.querySelector('dialog[open] .danger'))
+  click('dialog .danger')
+  await wait('profile deleted without closing terminal', () => !document.querySelector('.entry') && active('lab-04'))
+}

@@ -1,0 +1,303 @@
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import type { Terminal } from '@xterm/xterm'
+import {
+  Bot, ChevronRight, CircleAlert, FolderSync, History, House, Keyboard, Monitor,
+  PanelLeft, Plus, Search, Settings2, Star, TerminalSquare, X,
+} from 'lucide-react'
+import '@xterm/xterm/css/xterm.css'
+import './style.css'
+import { events, WeTermBridge as bridge, type Tab } from './adapter'
+import { FtpPanel } from './FtpPanel'
+import { Connect } from './Connect'
+import { Sidebar, tabName, type Side, type TabMeta } from './Sidebar'
+import { AgentPanel, Dialog, Finder, Settings, shortcuts, type Tool } from './Tools'
+import { addRecent, defaults, endpoint, label, loadLibrary, profile, serialize, storageKey, type Library, type Profile } from './profiles'
+
+const TerminalPane = lazy(() => import('./TerminalPane'))
+const rail = [ ['sessions','会话管理',Monitor], ['favorites','我的收藏',Star], ['history','最近连接',History] ] as const
+const titles = { settings:'工作区设置', shortcuts:'键盘快捷键', mcp:'MCP 客户端', search:'搜索或快速连接', delete:'删除已保存的会话' }
+
+function App() {
+  const [peers, setPeers] = useState<string[]>([])
+  const [target, setTarget] = useState('')
+  const [meta, setMeta] = useState<Record<string, TabMeta>>({})
+  const [tabs, setTabs] = useState<Tab[]>([])
+  const [selected, setActive] = useState('')
+  const [mcpReady, setMcpReady] = useState(false)
+  const [ftpOpen, setFtpOpen] = useState(false)
+  const [ftpRunning, setFtpRunning] = useState(false)
+  const [panel, setPanel] = useState<Side>('sessions')
+  const [collapsed, setCollapsed] = useState(false)
+  const [tool, setTool] = useState<Tool>()
+  const [deleting, setDeleting] = useState<Profile>()
+  const [library, setLibrary] = useState<Library>({saved:[],recent:[],prefs:defaults})
+  const latest = useRef(library)
+  const [formKey, setFormKey] = useState(0)
+  const [draft, setDraft] = useState(() => profile())
+  const [unread, setUnread] = useState<Set<string>>(new Set())
+  const [busy, setBusy] = useState(true)
+  const [connecting, setConnecting] = useState(false)
+  const [error, setError] = useState('')
+  const [ready, setReady] = useState(false)
+  const persist = useRef(false)
+  const terminals = useRef(new Map<string, Terminal>()).current
+  const activeTab = useRef<HTMLButtonElement>(null)
+  const generation = useRef(0)
+  const ids = tabs.map(tab => tab.id)
+  const active = selected === 'home' ? '' : ids.includes(selected) ? selected : ids[0] ?? ''
+  const current = tabs.find(t => t.id === active)
+  const peer = peers.includes(target) ? target : ''
+  const { saved, recent, prefs } = library
+
+  const refresh = useCallback(async () => {
+    const request = ++generation.current
+    const [next, clients] = await Promise.all([bridge.tabs(), bridge.peers()])
+    if (generation.current !== request) return
+    setTabs(next)
+    setPeers(clients)
+    setTarget(old => clients.includes(old) ? old : '')
+    const live = new Set(next.map(tab => tab.id))
+    setUnread(old => new Set([...old].filter(id => live.has(id))))
+  }, [])
+
+  useEffect(() => {
+    const off = events.tabsChanged.on(() => { void refresh().catch(e => setError(String(e))) })
+    async function init() {
+      const test = await bridge.testWindow()
+      if (!test) {
+        try {
+          latest.current = loadLibrary(localStorage.getItem(storageKey))
+          setLibrary(latest.current)
+          persist.current = true
+        } catch { setError('无法读取本地配置，已保留原数据。当前更改仅在本次运行中有效。') }
+      }
+      await refresh()
+      setMcpReady(await bridge.mcpReady())
+      setBusy(false)
+      setReady(true)
+      if (await bridge.smokeMode()) {
+        const { runSmoke } = await import('./smoke')
+        await runSmoke(terminals)
+        await bridge.report('PASS')
+      }
+    }
+    void init().catch(e => { setError(String(e)); void bridge.report(String(e)) })
+    return off
+  }, [refresh, terminals])
+
+  useEffect(() => {
+    activeTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    setTarget('')
+    setUnread(old => {
+      if (!old.has(active)) return old
+      const next = new Set(old); next.delete(active); return next
+    })
+  }, [active])
+
+  const markUnread = useCallback((id: string) => {
+    setUnread(old => old.has(id) ? old : new Set(old).add(id))
+  }, [])
+  const markOffline = useCallback((id: string) => {
+    setMeta(old => ({...old, [id]: {...old[id], offline:true}}))
+  }, [])
+
+  function store(next: Library) {
+    if (persist.current) {
+      try { localStorage.setItem(storageKey, serialize(next)) }
+      catch { setError('本地存储不可用，请检查可用空间。'); return false }
+    }
+    latest.current = next
+    setLibrary(next)
+    return true
+  }
+  function save(p: Profile) {
+    const next = [profile(p), ...latest.current.saved.filter(item => item.id !== p.id)]
+    return store({...latest.current, saved:next})
+  }
+  function saveForm(p: Profile) {
+    const existing = saved.find(item => item.id === p.id)
+    const entry = {...p, favorite: existing?.favorite ?? false}
+    if (!save(entry)) return false
+    setDraft(entry)
+    return true
+  }
+  function select(id: string) {
+    setActive(id || 'home')
+    if (id === active) terminals.get(id)?.focus()
+  }
+  function pick(p?: Profile) {
+    if (connecting) return
+    setFormKey(n => n+1); setDraft(profile(p)); setTool(undefined); select(''); setError('')
+  }
+  function togglePanel(side: Side) {
+    if (ftpOpen && window.innerWidth <= 1080) {
+      setFtpOpen(false)
+      setCollapsed(false)
+    } else setCollapsed(side === panel && !collapsed)
+    setPanel(side)
+  }
+  async function connect(item: Profile, password: string) {
+    if (connecting) return
+    setConnecting(true); setError('')
+    try {
+      const {host,port,protocol,enter,encoding,username,fingerprint,keyPath,keyPassword} = item
+      const id = await bridge.connectManual({host,port,protocol,enter,encoding,username,fingerprint,keyPath,keyPassword,password})
+      setMeta(old => ({...old, [id]:{profile:item}}))
+      await refresh(); select(id)
+      const currentLibrary = latest.current
+      store({...currentLibrary, recent:addRecent(currentLibrary.recent,item)})
+    } catch (e) {
+      setError(String(e))
+      throw e
+    } finally { setConnecting(false) }
+  }
+  function quick(p: Profile) {
+    pick(p)
+    void connect(p,'')
+  }
+  async function control(op: string) {
+    if (!current || busy) return
+    setBusy(true); setError('')
+    try {
+      await bridge.control(current.id, op, op === 'offer' ? peer : current.peer)
+      if (op === 'offer') setTarget('')
+      await refresh()
+      terminals.get(current.id)?.focus()
+    } catch (e) { setError(String(e)) }
+    finally { setBusy(false) }
+  }
+  async function changeTabs(closeId?: string) {
+    if (busy) return
+    setBusy(true); setError(''); setTool(undefined)
+    try {
+      if (!closeId) {
+        const id = await bridge.createSession()
+        await refresh(); select(id)
+      } else {
+        await bridge.closeSession(closeId)
+        setMeta(prev => { const next={...prev}; delete next[closeId]; return next })
+        const remaining = ids.filter(id => id !== closeId)
+        await refresh()
+        const neighbor = remaining[Math.min(ids.indexOf(closeId), remaining.length - 1)]
+        if (active === closeId) select(neighbor ?? '')
+      }
+    } catch (e) { setError(String(e)) }
+    finally { setBusy(false) }
+  }
+
+  useEffect(() => {
+    function shortcut(e: KeyboardEvent) {
+      if (!e.ctrlKey || e.altKey || e.isComposing || tool || !ready || connecting) return
+      switch (e.key.toLowerCase()) {
+        case 'k': setTool('search'); break
+        case 'n': pick(); break
+        case 'b': togglePanel(panel); break
+        case 'tab': {
+          const order = ['', ...ids]
+          select(order[(order.indexOf(active) + (e.shiftKey ? -1 : 1) + order.length) % order.length]); break
+        }
+        case '0': case '+': case '=': case '-': {
+          const font = e.key === '0' ? defaults.font : Math.min(24, Math.max(11, prefs.font + (e.key === '-' ? -1 : 1)))
+          store({...library, prefs:{...prefs,font}}); break
+        }
+        default: return
+      }
+      e.preventDefault(); e.stopPropagation()
+    }
+    window.addEventListener('keydown',shortcut,true)
+    return () => window.removeEventListener('keydown',shortcut,true)
+  })
+
+  const clearHistory = () => store({...library,recent:[]})
+  const selectedProfile = meta[active]?.profile
+  return <main className={`${ftpOpen ? 'with-ftp' : ''} ${collapsed ? 'compact' : ''}`}>
+    <header>
+      <div className="brand"><span className="logo"><ChevronRight size={19}/><i/></span>WeTerm</div>
+      <button className="finder-button" disabled={!ready || connecting} onClick={() => setTool('search')}>
+        <Search/>搜索会话或输入地址快速连接<kbd>Ctrl K</kbd>
+      </button>
+      <div className="tools">
+        <button className="ftp-toggle" aria-expanded={ftpOpen} data-running={ftpRunning} onClick={() => setFtpOpen(!ftpOpen)}>
+          <FolderSync/>{ftpRunning ? 'FTP 运行中' : 'FTP 服务'}{ftpRunning && <i className="led"/>}
+        </button>
+        <button className="mcp-tool" title="MCP 客户端 · 仅模拟会话" onClick={() => setTool('mcp')}>
+          <Bot/>MCP<i className={`led ${mcpReady ? '' : 'offline'}`}/>{peers.length || ''}
+        </button>
+      </div>
+    </header>
+    <div className="rail">
+      {rail.map(([id,name,Icon]) => <button key={id} title={name} aria-label={name} aria-pressed={panel === id && !collapsed}
+        onClick={() => togglePanel(id)}><Icon/></button>)}
+      <div className="spacer"/>
+      <button title="键盘快捷键" aria-label="键盘快捷键" onClick={() => setTool('shortcuts')}><Keyboard/></button>
+      <button title="设置" aria-label="设置" onClick={() => setTool('settings')}><Settings2/></button>
+    </div>
+    {!collapsed && <Sidebar key={panel} side={panel} tabs={tabs} active={active} meta={meta} unread={unread}
+      saved={saved} recent={recent} select={select} pick={pick} save={save} clear={clearHistory}
+      remove={p => { setDeleting(p); setTool('delete') }}/>}
+    <section>
+      <div className="tabs">
+        <div className="strip">
+          <div className="tab" data-active={!active}><button ref={!active ? activeTab : null} className="home-tab" onClick={() => select('')}><House/>开始</button></div>
+          {tabs.map(({id,managed}) => <div key={id} className="tab" data-active={active === id}>
+            <button ref={active === id ? activeTab : null} disabled={busy} title={meta[id]?.profile ? endpoint(meta[id].profile!) : id} data-tab={id}
+              onClick={() => select(id)}>{managed ? <Bot/> : <TerminalSquare/>}<span>{tabName(id,meta[id])}</span>{unread.has(id) && <i className="dot"/>}</button>
+            <button className="close" aria-label={`关闭 ${id}`} disabled={busy} data-close={id} onClick={() => changeTabs(id)}><X/></button>
+          </div>)}
+        </div>
+        <button className="add" title="新建连接 (Ctrl+N)" aria-label="新建连接" disabled={busy || connecting} onClick={() => pick()}><Plus/></button>
+        <button className="collapse" title="切换侧栏 (Ctrl+B)" aria-label="切换侧栏" onClick={() => togglePanel(panel)}><PanelLeft/></button>
+      </div>
+      {current && !current.id.startsWith('net-') && <div className="control" role="group" aria-label="模拟会话控制">
+        <strong>模拟会话</strong>
+        {current.peer ? <>
+          <span aria-live="polite">{current.peer} · {current.offered ? '等待接管' : current.paused ? '已暂停' : '正在控制'}</span>
+          {current.managed && <button disabled={busy} data-action={current.paused ? 'resume' : 'pause'}
+            onClick={() => control(current.paused ? 'resume' : 'pause')}>{current.paused ? '恢复' : '暂停'}</button>}
+          <button disabled={busy} data-action="recall" onClick={() => control('recall')}>{current.offered ? '取消委托' : '收回控制'}</button>
+        </> : <>
+          <select aria-label="选择客户端" value={peer} disabled={busy || !peers.length} onChange={e => setTarget(e.target.value)}>
+            <option value="">{peers.length ? '选择客户端' : '暂无客户端'}</option>
+            {peers.map(name => <option key={name} value={name}>{name}</option>)}
+          </select>
+          <button disabled={busy || !peer} data-action="offer" title="共享本标签全部保留历史及后续输出，并允许选定客户端输入" onClick={() => control('offer')}>委托当前会话</button>
+        </>}
+      </div>}
+      {error && <div role="alert"><CircleAlert/>{error}<button title="关闭提示" onClick={() => setError('')}><X/></button></div>}
+      <div className="workspace">
+        {!active && ready && <Connect initial={draft} key={formKey} recent={recent} clear={clearHistory} busy={connecting}
+          groups={[...new Set(saved.map(p => p.group).filter(Boolean))]} pick={pick} connect={connect} save={saveForm}/>}
+        <Suspense fallback={<small>正在加载终端…</small>}>
+          {tabs.map(({id, managed, paused, offered}) => <TerminalPane paused={paused} offered={offered} key={id} id={id} active={id === active} managed={managed}
+            terminals={terminals} markUnread={markUnread} debug={prefs.debug} font={prefs.font} markOffline={markOffline}/>)}
+        </Suspense>
+      </div>
+    </section>
+    <FtpPanel active={active} visible={ftpOpen} onRunning={setFtpRunning} hide={() => { setFtpOpen(false); terminals.get(active)?.focus() }}/>
+    <footer>
+      <i className={`led ${!ready || meta[active]?.offline ? 'offline' : ''}`}/>
+      <span>{!ready ? '启动中' : !active ? '就绪' : meta[active]?.offline ? '已断开' : selectedProfile ? '已连接' : '本地模拟'}</span>
+      <span className="divider"/><Monitor/>{ids.length} 个会话
+      {selectedProfile && <><span className="divider"/><span className="endpoint">{selectedProfile.protocol.toUpperCase()} · {endpoint(selectedProfile)}</span>
+        {meta[active]?.offline && <button onClick={() => pick(selectedProfile)}>重新连接</button>}</>}
+      <div className="spacer"/>
+      {selectedProfile && <span>{selectedProfile.encoding}　{selectedProfile.enter}</span>}
+      <button onClick={() => setTool('shortcuts')}><Keyboard/>快捷键</button>
+    </footer>
+    {tool && <Dialog title={titles[tool]} close={() => setTool(undefined)}>
+      {tool === 'search' && <Finder items={[...saved,...recent]} pick={pick} quick={quick}/>}
+      {tool === 'settings' && <Settings prefs={prefs} update={p => store({...library,prefs:p})}/>}
+      {tool === 'shortcuts' && shortcuts.map(([name,key]) => <div className="shortcut" key={name}>{name}<kbd>{key}</kbd></div>)}
+      {tool === 'mcp' && <AgentPanel ready={mcpReady} peers={peers} create={() => changeTabs()}/>}
+      {tool === 'delete' && deleting && <><p>删除「{label(deleting)}」的本地配置？已打开的终端不受影响。</p>
+        <button className="danger" onClick={() => {
+          void bridge.deleteCredential(deleting.id).catch(() => {})
+          if (store({...library,saved:saved.filter(p => p.id !== deleting.id)}) && draft.id === deleting.id) pick()
+          setTool(undefined)
+        }}>确认删除</button></>}
+    </Dialog>}
+  </main>
+}
+
+createRoot(document.getElementById('root')!).render(<App/>)
