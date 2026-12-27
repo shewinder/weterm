@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -20,15 +21,20 @@ var outputReady = mygo.NewEvent[string]("output-ready")
 var tabsChanged = mygo.NewEvent[bool]("tabs-changed")
 
 type WeTermBridge struct {
-	ftp         ftp.Service
-	testWindow  bool
-	smokeDir    string
-	network     networkTabs
-	sessions    sim.Manager
-	smokeClient *sim.Client
-	smoke       bool
-	listening   bool
-	done        chan string
+	mcpSettingsDir string // Isolated storage for tests; the desktop uses the current user configuration directory.
+	ftp            ftp.Service
+	testWindow     bool
+	smokeDir       string
+	network        networkTabs
+	sessions       sim.Manager
+	smokeClient    *sim.Client
+	smoke          bool
+	mcpMu          sync.Mutex
+	mcp            *mcpService
+
+	mcpTabsChanged func()
+	mcpOutput      func(string)
+	done           chan string
 }
 
 func (b *WeTermBridge) SaveCredential(id, password string) error { return saveCredential(id, password) }
@@ -39,9 +45,9 @@ func (b *WeTermBridge) Peers() []string                   { return b.sessions.Pe
 func (b *WeTermBridge) Control(id, op, peer string) error { return b.sessions.Control(id, op, peer) }
 func (b *WeTermBridge) ListSessions() []string            { return b.sessions.List() }
 func (b *WeTermBridge) Tabs() []sim.Tab                   { return b.desktopTabs() }
-func (b *WeTermBridge) MCPReady() bool                    { return b.listening }
-func (b *WeTermBridge) CreateSession() string             { return b.sessions.Create() }
-func (b *WeTermBridge) CloseSession(id string) error      { return b.closeDesktop(id) }
+
+func (b *WeTermBridge) CreateSession() string        { return b.sessions.Create() }
+func (b *WeTermBridge) CloseSession(id string) error { return b.closeDesktop(id) }
 
 func (b *WeTermBridge) Publish(id string, v sim.Screen) (int, error) {
 	return b.sessions.Publish(id, v)
@@ -65,6 +71,7 @@ func main() {
 	}
 	mygo.SetFrontend(web)
 	b := &WeTermBridge{smoke: len(os.Args) == 2 && os.Args[1] == "--smoke", done: make(chan string, 1)}
+
 	if b.smoke {
 		b.smokeClient = b.sessions.NewClient()
 	}
@@ -84,27 +91,26 @@ func main() {
 	stop := make(chan struct{})
 	finished := make(chan string, 1)
 	mygo.App.WhenReady(func() {
-		pid := 0
-		if pipeTest || b.smoke {
-			pid = os.Getpid()
-		}
-		listener, err := localpipe.Listen(pid)
-		b.listening = err == nil
-		if err != nil {
-			log.Printf("MCP unavailable: %v", err)
-		}
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title: "WeTerm", URL: "/", Width: 1220, Height: 800, MinWidth: 780, MinHeight: 560,
 			BackgroundColor: "#101419", Hidden: b.smoke || pipeTest,
 		})
+		b.mcpTabsChanged = func() { _ = tabsChanged.Emit(win, true) }
+		b.mcpOutput = func(id string) { _ = outputReady.Emit(win, id) }
+		if err := b.restoreMCP(); err != nil {
+			log.Printf("MCP HTTP unavailable: %v", err)
+		}
 		if !pipeTest && !b.smoke {
 			b.network.mu.Lock()
 			b.network.notify = func(id string) { _ = outputReady.Emit(win, id) }
 			b.network.mu.Unlock()
 		}
-		if listener != nil {
-			context.AfterFunc(ctx, func() { listener.Close() })
-			go serveLab(ctx, listener, &b.sessions, func() { _ = tabsChanged.Emit(win, true) }, func(id string) { _ = outputReady.Emit(win, id) })
+
+		if pipeTest {
+			pipe, pipeErr := localpipe.Listen(os.Getpid())
+			if pipeErr == nil {
+				go serveLab(ctx, pipe, &b.sessions, func() { _ = tabsChanged.Emit(win, true) }, func(id string) { _ = outputReady.Emit(win, id) })
+			}
 		}
 		if pipeTest {
 			time.AfterFunc(60*time.Second, mygo.App.Quit)
@@ -138,6 +144,7 @@ func main() {
 		}
 	})
 	err = mygo.App.Run()
+	b.stopMCP()
 	close(stop)
 	b.ftp.Close()
 	b.network.shutdown()

@@ -226,3 +226,8 @@ dialog p { margin:12px 0; font-size:13px; color:var(--muted); line-height:1.8; o
   main.with-ftp { --drawer:0px; }
   .with-ftp .ftp { position:fixed; inset:52px 0 26px auto; z-index:10; width:340px; box-shadow:-6px 0 28px #0006; }
 }
+
+.agent-access { display:grid; gap:10px; margin:14px 0; }
+.agent-access label { display:flex; align-items:center; justify-content:space-between; cursor:pointer; }
+.agent-access input[readonly] { width:100%; font:12px var(--mono); }
+.agent-access small { color:var(--muted); }

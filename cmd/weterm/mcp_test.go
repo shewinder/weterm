@@ -2,11 +2,34 @@ package main
 
 import (
 	"context"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"weterm.local/weterm/internal/sim"
 )
+
+func TestMCPStreamableHTTP(t *testing.T) {
+	var manager sim.Manager
+	handler := mcpHTTPHandler(&manager, func() {}, func(string) {})
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "http-test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: server.URL}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	tools, err := session.ListTools(t.Context(), nil)
+	if err != nil || len(tools.Tools) != 6 {
+		t.Fatalf("HTTP tools/list: tools=%v err=%v", tools, err)
+	}
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_sessions", Arguments: map[string]any{}})
+	if err != nil || result.IsError {
+		t.Fatalf("HTTP tools/call: result=%v err=%v", result, err)
+	}
+}
 
 func TestMCPDelayedScreenAndNoReplay(t *testing.T) {
 	var m sim.Manager

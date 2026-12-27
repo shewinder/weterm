@@ -9,6 +9,12 @@ export interface Address {
   name: string;
 }
 
+export interface AgentAccess {
+  ready: boolean;
+  remote: boolean;
+  urls: string[];
+}
+
 export interface Config {
   ip: string;
   port: number;
@@ -101,6 +107,8 @@ export const WeTermBridge = {
   ftpFiles: bind<[], File[]>("WeTermBridge.FTPFiles", () => []),
   ftpPassword: bind<[], string>("WeTermBridge.FTPPassword", () => []),
   ftpStatus: bind<[], Status>("WeTermBridge.FTPStatus", () => []),
+  getAgentAccess: bind<[], AgentAccess>("WeTermBridge.GetAgentAccess", () => []),
+  getAgentToken: bind<[], string>("WeTermBridge.GetAgentToken", () => []),
   listSessions: bind<[], string[]>("WeTermBridge.ListSessions", () => []),
   loadCredential: bind<[string], string>("WeTermBridge.LoadCredential", (id: string) => [id]),
   localIP: bind<[string], string>("WeTermBridge.LocalIP", (id: string) => [id]),
@@ -109,8 +117,10 @@ export const WeTermBridge = {
   peers: bind<[], string[]>("WeTermBridge.Peers", () => []),
   publish: bind<[string, Screen], number>("WeTermBridge.Publish", (id: string, v: Screen) => [id, v]),
   report: bind<[string], void>("WeTermBridge.Report", (result: string) => [result]),
+  resetAgentToken: bind<[], void>("WeTermBridge.ResetAgentToken", () => []),
   resizeManual: bind<[string, number, number], void>("WeTermBridge.ResizeManual", (id: string, cols: number, rows: number) => [id, cols, rows]),
   saveCredential: bind<[string, string], void>("WeTermBridge.SaveCredential", (id: string, password: string) => [id, password]),
+  setRemoteAccess: bind<[boolean], void>("WeTermBridge.SetRemoteAccess", (remote: boolean) => [remote]),
   /** Drives the operator controls only inside the isolated --smoke instance. */
   smokeClaim: bind<[string], void>("WeTermBridge.SmokeClaim", (id: string) => [id]),
   smokeMode: bind<[], boolean>("WeTermBridge.SmokeMode", () => []),

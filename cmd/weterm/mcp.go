@@ -200,13 +200,17 @@ func (s *labServer) release(_ context.Context, _ *mcp.CallToolRequest, in closeA
 	return nil, closed{ID: in.ID, State: "released"}, nil
 }
 func (s *labServer) server() *mcp.Server {
-	server := mcp.NewServer(&mcp.Implementation{Name: "weterm-lab", Version: "0.5.0"}, nil)
-	mcp.AddTool(server, &mcp.Tool{Name: "open", Description: "Create a new in-memory WeTerm simulator tab. No network or shell. No host or credentials."}, s.open)
-	mcp.AddTool(server, &mcp.Tool{Name: "interact", Description: "Only use simulated tabs you opened or explicitly claimed. Commands: help, echo, status, progress, clear. Text has no implicit Enter. Keys: Enter, Space, Backspace, Ctrl+C. Continue observing with actions=[] and since=revision. Quiet or timeout does not mean completion. If screen_pending, screen is empty; do not resend input."}, s.interact)
-	mcp.AddTool(server, &mcp.Tool{Name: "close", Description: "Close and discard one simulator tab opened by this client."}, s.close)
-	mcp.AddTool(server, &mcp.Tool{Name: "list_sessions", Description: "Show this pipe's Agent label and only its own and explicitly offered simulator tabs. Tell the user the label before requesting a loan."}, s.list)
-	mcp.AddTool(server, &mcp.Tool{Name: "claim_session", Description: "Accept a simulator tab offered to this specific connection. Use interact with actions=[] and since=0 to observe the retained context."}, s.claim)
-	mcp.AddTool(server, &mcp.Tool{Name: "release_session", Description: "Return a controlled simulator tab to the desktop, preserving its contents. A new grant is required to reclaim."}, s.release)
+	return labTools(nil, func(*mcp.ServerSession) *labServer { return s })
+}
+
+func labTools(opts *mcp.ServerOptions, resolve func(*mcp.ServerSession) *labServer) *mcp.Server {
+	server := mcp.NewServer(&mcp.Implementation{Name: "weterm", Version: "0.6.0"}, opts)
+	mcp.AddTool(server, &mcp.Tool{Name: "open", Description: "Create a new in-memory WeTerm simulator tab. No network or shell. No host or credentials."}, withLab(resolve, (*labServer).open))
+	mcp.AddTool(server, &mcp.Tool{Name: "interact", Description: "Only use simulated tabs you opened or explicitly claimed. Commands: help, echo, status, progress, clear. Text has no implicit Enter. Keys: Enter, Space, Backspace, Ctrl+C. Continue observing with actions=[] and since=revision. Quiet or timeout does not mean completion. If screen_pending, screen is empty; do not resend input."}, withLab(resolve, (*labServer).interact))
+	mcp.AddTool(server, &mcp.Tool{Name: "close", Description: "Close and discard one simulator tab opened by this client."}, withLab(resolve, (*labServer).close))
+	mcp.AddTool(server, &mcp.Tool{Name: "list_sessions", Description: "Show this client's Agent label and only its own and explicitly offered simulator tabs. Tell the user the label before requesting a loan."}, withLab(resolve, (*labServer).list))
+	mcp.AddTool(server, &mcp.Tool{Name: "claim_session", Description: "Accept a simulator tab offered to this specific connection. Use interact with actions=[] and since=0 to observe the retained context."}, withLab(resolve, (*labServer).claim))
+	mcp.AddTool(server, &mcp.Tool{Name: "release_session", Description: "Return a controlled simulator tab to the desktop, preserving its contents. A new grant is required to reclaim."}, withLab(resolve, (*labServer).release))
 	return server
 }
 

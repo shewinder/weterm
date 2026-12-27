@@ -17,11 +17,12 @@ type Props = {
   recent: Profile[]
   select: (id: string) => void
   pick: (item?: Profile) => void
+  quick: (item: Profile) => void
   save: (item: Profile) => boolean
   remove: (item: Profile) => void
   clear: () => void
 }
-export function Sidebar({ side, tabs, active, meta, unread, saved, recent, select, pick, save, remove, clear }: Props) {
+export function Sidebar({ side, tabs, active, meta, unread, saved, recent, select, pick, quick, save, remove, clear }: Props) {
   const [search, setSearch] = useState('')
   const q = search.trim().toLowerCase()
   const items = (side === 'history' ? recent : saved).filter(p => matches(p, q) && (side !== 'favorites' || p.favorite))
@@ -38,10 +39,10 @@ export function Sidebar({ side, tabs, active, meta, unread, saved, recent, selec
   const titles = { sessions: '会话管理', favorites: '我的收藏', history: '最近连接' }
   function entry(p: Profile) {
     return <div className="entry" key={p.id || p.protocol + endpoint(p)}>
-      <button className="row-main" onClick={() => pick(p)} title={`载入 ${label(p)} · ${endpoint(p)}`}>
+      <button className="row-main" onClick={() => pick(p)} onDoubleClick={() => quick(p)} title={`单击载入，双击连接 · ${label(p)} · ${endpoint(p)}`}>
         <Terminal/><span>{label(p)}<small>{p.protocol.toUpperCase()} · {endpoint(p)}</small></span>
       </button>
-      {p.id && <div className="entry-tools">
+      {p.id && side !== 'history' && <div className="entry-tools">
         <button title={p.favorite ? '取消收藏' : '收藏'} aria-label={p.favorite ? '取消收藏' : '收藏'} aria-pressed={p.favorite} onClick={() => save({...p,favorite:!p.favorite})}><Star/></button>
         <button title="编辑" aria-label="编辑" onClick={() => pick(p)}><Pencil/></button>
         <button title="删除会话配置" aria-label="删除会话配置" onClick={() => remove(p)}><Trash2/></button>

@@ -6,10 +6,10 @@ export type Profile = Omit<Options, 'password'> & {
   group: string
   favorite: boolean
 }
-export type Preferences = { font: number; keepHistory: boolean; debug: boolean }
+export type Preferences = { font: number; debug: boolean }
 export type Library = { saved: Profile[]; recent: Profile[]; prefs: Preferences }
 export const storageKey = 'weterm:workspace:v1'
-export const defaults: Preferences = { font: 15, keepHistory: false, debug: false }
+export const defaults: Preferences = { font: 15, debug: false }
 
 // Only explicitly named, non-secret fields can enter saved profiles or history.
 export function profile(raw: Partial<Profile> = {}): Profile {
@@ -39,23 +39,22 @@ export const matches = (p: Profile, q: string) =>
   `${p.name} ${endpoint(p)} ${p.group} ${p.protocol}`.toLowerCase().includes(q.trim().toLowerCase())
 
 export function addRecent(recent: Profile[], source: Profile) {
-  const next = profile({ ...source, id: '', favorite: false, username: '', fingerprint: '' })
+  const next = profile({ ...source, favorite: false, fingerprint: '' })
   return [next, ...recent.filter(p => p.protocol !== next.protocol || endpoint(p) !== endpoint(next))].slice(0, 20)
 }
 
 export function serialize(lib: Library) {
-  const { font, keepHistory } = lib.prefs
-  return JSON.stringify({ saved: lib.saved.map(profile), prefs: { font, keepHistory },
-    recent: keepHistory ? lib.recent.map(p => profile({ ...p, username: '', fingerprint: '' })) : [] })
+  const { font } = lib.prefs
+  return JSON.stringify({ saved: lib.saved.map(profile), prefs: { font },
+    recent: lib.recent.slice(0, 20).map(p => profile({ ...p, fingerprint: '' })) })
 }
 
 export function loadLibrary(raw: string | null): Library {
   const data = JSON.parse(raw || '{}')
-  const { font, keepHistory } = data.prefs ?? {}
+  const { font } = data.prefs ?? {}
   return {
     saved: (data.saved ?? []).map(profile).filter((p: Profile) => p.id && p.host),
-    recent: keepHistory === true ? (data.recent ?? []).slice(0, 20).map(profile) : [],
-    prefs: { ...defaults, keepHistory: keepHistory === true,
-      font: Number.isInteger(font) && font >= 11 && font <= 24 ? font : defaults.font },
+    recent: (data.recent ?? []).slice(0, 20).map(profile).map((p: Profile) => profile({ ...p, fingerprint: '' })),
+    prefs: { ...defaults, font: Number.isInteger(font) && font >= 11 && font <= 24 ? font : defaults.font },
   }
 }

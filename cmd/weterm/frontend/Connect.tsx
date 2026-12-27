@@ -12,10 +12,11 @@ type Props = {
   connect: (item: Profile, password: string) => Promise<void>
   save: (item: Profile) => boolean
   pick: (item: Profile) => void
+  quick: (item: Profile) => void
   clear: () => void
 }
 
-export function Connect({ initial, recent, groups, busy, connect, save, pick, clear }: Props) {
+export function Connect({ initial, recent, groups, busy, connect, save, pick, quick, clear }: Props) {
   const [draft, setDraft] = useState(initial)
   const [port, setPort] = useState(String(initial.port))
   const [details, setDetails] = useState(!!initial.id)
@@ -58,7 +59,7 @@ export function Connect({ initial, recent, groups, busy, connect, save, pick, cl
         if (save(entry)) {
           if (ssh && savePassword && password) await bridge.saveCredential(entry.id, password)
           else if (entry.id && !savePassword) await bridge.saveCredential(entry.id, '')
-          setDraft(entry); setSaved(true); setDetails(true); setHasSavedPassword(ssh && savePassword && !!password)
+          setDraft(entry); setSaved(true); setHasSavedPassword(ssh && savePassword && !!password)
         }
       } catch (err) { setError(`会话已保存，但密码保存失败：${String(err)}`) }
       return
@@ -101,8 +102,8 @@ export function Connect({ initial, recent, groups, busy, connect, save, pick, cl
           </div>
           {ssh && <>
             <div className="field-pair">
-              <label>用户名<input name="username" value={draft.username} onChange={e => change({username:e.target.value})}/></label>
-              <label>密码<input type="password" name="password" value={password} placeholder="私钥认证时留空" autoComplete="new-password" onChange={e => setPassword(e.target.value)}/></label>
+              <label>用户名<input name="username" autoFocus={!draft.username} value={draft.username} onChange={e => change({username:e.target.value})}/></label>
+              <label>密码<input type="password" name="password" autoFocus={!!draft.username} value={password} placeholder="私钥认证时留空" autoComplete="new-password" onChange={e => setPassword(e.target.value)}/></label>
             </div>
             <label className="save-password"><input type="checkbox" checked={savePassword} onChange={e => setSavePassword(e.target.checked)}/>记住密码{hasSavedPassword && <span>已保存</span>}</label>
           </>}
@@ -127,7 +128,7 @@ export function Connect({ initial, recent, groups, busy, connect, save, pick, cl
       </form>
       <div className="recent-title"><History/>最近连接{recent.length > 0 && <button title="清空最近连接" aria-label="清空最近连接" onClick={clear}><Trash2/></button>}</div>
       {recent.length === 0 ? <p className="recent-empty">暂无连接记录</p> : recent.slice(0, 5).map(p =>
-        <button key={p.protocol + endpoint(p)} className="recent-link" onClick={() => pick(p)}><Terminal/>{label(p)}<span>{p.protocol.toUpperCase()} · {endpoint(p)}</span><ArrowRight/></button>)}
+        <button key={p.protocol + endpoint(p)} className="recent-link" onClick={() => pick(p)} onDoubleClick={() => quick(p)} title="单击载入，双击连接"><Terminal/>{label(p)}<span>{p.protocol.toUpperCase()} · {endpoint(p)}</span><ArrowRight/></button>)}
     </div>
   </div>
 }

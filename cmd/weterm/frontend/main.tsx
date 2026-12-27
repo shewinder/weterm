@@ -152,9 +152,22 @@ function App() {
       throw e
     } finally { setConnecting(false) }
   }
-  function quick(p: Profile) {
+  async function quick(p: Profile) {
     pick(p)
-    void connect(p,'')
+    if (p.protocol === 'ssh') {
+      if (!p.username) return
+      let password = ''
+      if (p.id) {
+        try { password = await bridge.loadCredential(p.id) } catch { /* Fall back to the connection form. */ }
+      }
+      try { await connect(p, password) }
+      catch (error) {
+        if (!password && !p.keyPath) pick(p)
+        setError(String(error))
+      }
+      return
+    }
+    try { await connect(p, '') } catch { /* The connection error is shown by connect. */ }
   }
   async function control(op: string) {
     if (!current || busy) return
@@ -234,7 +247,7 @@ function App() {
       <button title="设置" aria-label="设置" onClick={() => setTool('settings')}><Settings2/></button>
     </div>
     {!collapsed && <Sidebar key={panel} side={panel} tabs={tabs} active={active} meta={meta} unread={unread}
-      saved={saved} recent={recent} select={select} pick={pick} save={save} clear={clearHistory}
+      saved={saved} recent={recent} select={select} pick={pick} quick={quick} save={save} clear={clearHistory}
       remove={p => { setDeleting(p); setTool('delete') }}/>}
     <section>
       <div className="tabs">
@@ -267,7 +280,7 @@ function App() {
       {error && <div role="alert"><CircleAlert/>{error}<button title="关闭提示" onClick={() => setError('')}><X/></button></div>}
       <div className="workspace">
         {!active && ready && <Connect initial={draft} key={formKey} recent={recent} clear={clearHistory} busy={connecting}
-          groups={[...new Set(saved.map(p => p.group).filter(Boolean))]} pick={pick} connect={connect} save={saveForm}/>}
+          groups={[...new Set(saved.map(p => p.group).filter(Boolean))]} pick={pick} quick={quick} connect={connect} save={saveForm}/>}
         <Suspense fallback={<small>正在加载终端…</small>}>
           {tabs.map(({id, managed, paused, offered}) => <TerminalPane paused={paused} offered={offered} key={id} id={id} active={id === active} managed={managed}
             terminals={terminals} markUnread={markUnread} debug={prefs.debug} font={prefs.font} markOffline={markOffline}/>)}
@@ -289,7 +302,7 @@ function App() {
       {tool === 'search' && <Finder items={[...saved,...recent]} pick={pick} quick={quick}/>}
       {tool === 'settings' && <Settings prefs={prefs} update={p => store({...library,prefs:p})}/>}
       {tool === 'shortcuts' && shortcuts.map(([name,key]) => <div className="shortcut" key={name}>{name}<kbd>{key}</kbd></div>)}
-      {tool === 'mcp' && <AgentPanel ready={mcpReady} peers={peers} create={() => changeTabs()}/>}
+      {tool === 'mcp' && <AgentPanel onReady={setMcpReady} ready={mcpReady} peers={peers} create={() => changeTabs()}/>}
       {tool === 'delete' && deleting && <><p>删除「{label(deleting)}」的本地配置？已打开的终端不受影响。</p>
         <button className="danger" onClick={() => {
           void bridge.deleteCredential(deleting.id).catch(() => {})
