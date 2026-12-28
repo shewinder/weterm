@@ -22,7 +22,8 @@ export function profile(raw: Partial<Profile> = {}): Profile {
     port: Number.isInteger(port) && port > 0 && port <= 65535 ? port : ssh ? 22 : 23,
     encoding: raw.encoding === 'GBK' ? 'GBK' : 'UTF-8',
     enter: raw.enter && ['CR','LF','CRLF'].includes(raw.enter) ? raw.enter : ssh ? 'CR' : 'CRLF',
-    username: ssh ? str(raw.username) : '', fingerprint: ssh ? str(raw.fingerprint) : '',
+    backspace: raw.backspace === 'BS' ? 'BS' : 'DEL',
+    username: str(raw.username), fingerprint: ssh ? str(raw.fingerprint) : '',
     keyPath: ssh ? str(raw.keyPath) : '', keyPassword: '',
   }
 }
@@ -35,12 +36,19 @@ export function parseTarget(query: string): Profile | null {
 
 export const endpoint = (p: Profile) => `${p.host.includes(':') ? `[${p.host}]` : p.host}:${p.port}`
 export const label = (p: Profile) => p.name || p.host
+export const sameLogin = (a: Profile, b: Profile) =>
+  a.protocol === b.protocol && a.host === b.host && a.port === b.port && a.username === b.username
+
+// Recent entries and disconnected tabs may outlive edits to a saved account.
+export function currentProfile(p: Profile, saved: Profile[]) {
+  return p.id && !saved.some(s => s.id === p.id && sameLogin(s,p)) ? {...p, id:''} : p
+}
 export const matches = (p: Profile, q: string) =>
   `${p.name} ${endpoint(p)} ${p.group} ${p.protocol}`.toLowerCase().includes(q.trim().toLowerCase())
 
 export function savedSSHProfiles(saved: Profile[]): AgentSSHProfile[] {
   return saved.filter(p => p.protocol === 'ssh' && p.id && p.host && p.username)
-    .map(({id, host, port, username, fingerprint, keyPath}) => ({id, host, port, username, fingerprint, keyPath}))
+    .map(({id, host, port, username, fingerprint, keyPath, backspace}) => ({id, host, port, username, fingerprint, keyPath, backspace}))
 }
 
 export function addRecent(recent: Profile[], source: Profile) {

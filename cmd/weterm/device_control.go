@@ -124,6 +124,7 @@ func (n *networkTabs) control(id, op, peer string) error {
 		if offline {
 			return errors.New("会话已断开")
 		}
+		c.t.CancelLogin()
 		c.grant = &grant{agent: a, openOffer: peer == "", floor: rev, cancelled: make(chan struct{})}
 		return nil
 	}

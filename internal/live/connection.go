@@ -29,6 +29,7 @@ type Options struct {
 	Protocol      string `json:"protocol"`
 	Encoding      string `json:"encoding"`
 	Enter         string `json:"enter"`
+	Backspace     string `json:"backspace"`
 	Username      string `json:"username"`
 	Password      string `json:"password"`
 	Fingerprint   string `json:"fingerprint"`
@@ -37,19 +38,21 @@ type Options struct {
 	NoDefaultKeys bool   `json:"-"`
 }
 type Terminal struct {
-	conn     net.Conn
-	tn       *telnet
-	shell    *ssh.Session
-	reader   io.Reader
-	writer   io.Writer
-	gbk      bool
-	enter    string
-	writeMu  sync.Mutex
-	mu       sync.Mutex
-	history  []rune
-	revision int
-	closed   bool
-	notify   func()
+	conn      net.Conn
+	tn        *telnet
+	shell     *ssh.Session
+	reader    io.Reader
+	writer    io.Writer
+	gbk       bool
+	enter     string
+	backspace byte
+	login     *telnetLogin
+	writeMu   sync.Mutex
+	mu        sync.Mutex
+	history   []rune
+	revision  int
+	closed    bool
+	notify    func()
 }
 
 const historyLimit = 65536
@@ -101,13 +104,19 @@ func (o Options) validate() error {
 	if o.Encoding != "UTF-8" && o.Encoding != "GBK" {
 		return errors.New("unsupported encoding")
 	}
+	if o.Backspace != "" && o.Backspace != "DEL" && o.Backspace != "BS" {
+		return errors.New("unsupported backspace key")
+	}
 	if o.Enter != "CRLF" && o.Enter != "CR" && o.Enter != "LF" {
 		return errors.New("invalid line ending")
 	}
 	switch o.Protocol {
 	case "telnet":
-		if o.Username != "" || o.Password != "" || o.Fingerprint != "" || o.KeyPath != "" || o.KeyPassword != "" {
-			return errors.New("Telnet does not accept SSH credentials")
+		if o.Fingerprint != "" || o.KeyPath != "" || o.KeyPassword != "" {
+			return errors.New("Telnet does not accept SSH key settings")
+		}
+		if strings.IndexFunc(o.Username, unicode.IsControl) >= 0 || strings.IndexFunc(o.Password, unicode.IsControl) >= 0 {
+			return errors.New("Telnet 用户名和密码不能包含控制字符")
 		}
 	case "ssh":
 		if o.Username == "" || (o.Password == "" && o.KeyPath == "" && (o.NoDefaultKeys || !hasDefaultKey())) || (o.Fingerprint != "" && (!strings.HasPrefix(o.Fingerprint, "SHA256:") || len(o.Fingerprint) != 50)) {
@@ -144,10 +153,20 @@ func Connect(ctx context.Context, o Options, notify func()) (*Terminal, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &Terminal{conn: conn, reader: conn, writer: conn, notify: notify, gbk: o.Encoding == "GBK", enter: map[string]string{"CRLF": "\r\n", "CR": "\r", "LF": "\n"}[o.Enter]}
+	backspace := byte(0x7f)
+	if o.Backspace == "BS" {
+		backspace = 0x08
+	}
+	t := &Terminal{conn: conn, reader: conn, writer: conn, notify: notify, gbk: o.Encoding == "GBK", enter: map[string]string{"CRLF": "\r\n", "CR": "\r", "LF": "\n"}[o.Enter], backspace: backspace}
 	if o.Protocol == "telnet" {
 		t.tn = &telnet{cols: 80, rows: 24}
 		t.reader = &tnReader{t}
+		if o.Username != "" || o.Password != "" {
+			t.mu.Lock()
+			t.login = &telnetLogin{user: o.Username, password: o.Password}
+			t.login.timer = time.AfterFunc(30*time.Second, t.CancelLogin)
+			t.mu.Unlock()
+		}
 		return t, nil
 	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
@@ -250,6 +269,9 @@ func (t *Terminal) send(p []byte) error {
 	}
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
+	return t.sendLocked(p)
+}
+func (t *Terminal) sendLocked(p []byte) error {
 	t.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	defer t.conn.SetWriteDeadline(time.Time{})
 	n, err := t.writer.Write(p)
@@ -296,7 +318,13 @@ func (t *Terminal) Run() {
 	for {
 		n, err := r.Read(buf)
 		if n > 0 {
-			t.appendOutput(string(buf[:n]))
+			output := string(buf[:n])
+			if t.tn != nil {
+				output = t.answerLogin(output)
+			}
+			if output != "" {
+				t.appendOutput(output)
+			}
 		}
 		if err != nil {
 			break
@@ -312,6 +340,7 @@ func (t *Terminal) Close() {
 		return
 	}
 	t.closed = true
+	t.cancelLoginLocked()
 	t.mu.Unlock()
 	t.conn.Close()
 	if r, ok := t.reader.(*io.PipeReader); ok {
@@ -333,24 +362,36 @@ func (t *Terminal) Position() (int, bool) {
 	return t.revision, t.closed
 }
 
+func (t *Terminal) encodeInput(input string) ([]byte, error) {
+	p := bytes.ReplaceAll([]byte(strings.ReplaceAll(input, "\r\n", "\r")), []byte("\r"), []byte(t.enter))
+	if t.backspace == 0x08 {
+		p = bytes.ReplaceAll(p, []byte{0x7f}, []byte{0x08})
+	}
+	if t.gbk {
+		encoded, err := simplifiedchinese.GBK.NewEncoder().Bytes(p)
+		if err != nil {
+			return nil, errors.New("输入含有 GBK 无法表示的字符，未发送")
+		}
+		p = encoded
+	}
+	if t.tn != nil {
+		p = escape(p)
+	}
+	return p, nil
+}
+
 func (t *Terminal) Exchange(input string, since int) (Delta, error) {
 	if input != "" {
 		t.mu.Lock()
 		closed := t.closed
+		t.cancelLoginLocked()
 		t.mu.Unlock()
 		if closed {
 			return Delta{Offline: true, Revision: since}, nil
 		}
-		p := bytes.ReplaceAll([]byte(strings.ReplaceAll(input, "\r\n", "\r")), []byte("\r"), []byte(t.enter))
-		if t.gbk {
-			encoded, err := simplifiedchinese.GBK.NewEncoder().Bytes(p)
-			if err != nil {
-				return Delta{}, errors.New("输入含有 GBK 无法表示的字符，未发送")
-			}
-			p = encoded
-		}
-		if t.tn != nil {
-			p = escape(p)
+		p, err := t.encodeInput(input)
+		if err != nil {
+			return Delta{}, err
 		}
 		if err := t.send(p); err != nil {
 			return Delta{}, err

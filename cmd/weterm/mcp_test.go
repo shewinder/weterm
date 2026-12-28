@@ -39,6 +39,18 @@ func TestMCPStreamableHTTP(t *testing.T) {
 	if err != nil || result.IsError {
 		t.Fatalf("HTTP tools/call: result=%v err=%v", result, err)
 	}
+	result, err = session.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_sessions", Arguments: map[string]any{
+		"limit": 10, "offset": 0, "include_hidden": true,
+	}})
+	if err != nil || result.IsError {
+		t.Fatalf("list_sessions rejected unknown arguments: result=%v err=%v", result, err)
+	}
+	result, err = session.CallTool(t.Context(), &mcp.CallToolParams{Name: "open", Arguments: map[string]any{
+		"host": 42, "protocol": "telnet",
+	}})
+	if err != nil || !result.IsError {
+		t.Fatalf("open accepted an invalid declared argument type: result=%v err=%v", result, err)
+	}
 }
 
 func TestMCPDelayedScreenAndNoReplay(t *testing.T) {

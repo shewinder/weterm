@@ -97,15 +97,16 @@ export function FtpPanel({ active, visible, hide, onRunning }: Props) {
   }
   if (!visible) return null
   const config = status?.config
-  const address = config && `${config.ip}:${config.port}`
-  const command = config && `ftp ${config.ip}${config.port === 21 ? '' : ' ' + config.port}`
+  const shownIP = config?.ip === '0.0.0.0' ? (local || addresses.find(a => !a.ip.startsWith('127.'))?.ip || '0.0.0.0') : config?.ip
+  const address = config && `${shownIP}:${config.port}`
+  const command = config && `ftp ${shownIP}${config.port === 21 ? '' : ' ' + config.port}`
   return <div className="ftp" aria-label="FTP 文件服务">
     <div className="ftp-heading"><strong>FTP 文件服务</strong>
       <span>{running ? `${status.clients} 个连接` : '未启动'}</span>
       <button aria-label="收起 FTP 面板" title="收起面板，不停止服务" onClick={hide}>×</button>
     </div>
     {running && config ? <>
-      <div className="ftp-row"><code>{address}</code><button onClick={() => copy(config.ip)}>复制 IP</button>
+      <div className="ftp-row"><code>{config.ip === '0.0.0.0' ? `所有 IPv4 网卡 · ${address}` : address}</code><button onClick={() => copy(shownIP!)}>复制 IP</button>
         <button title={command} onClick={() => copy(command!)}>复制连接命令</button></div>
       <div className="ftp-row">用户 <code>{status.user}</code><button onClick={() => copy(status.user)}>复制</button></div>
       <div className="ftp-row">密码 <code>{password || '••••••••••••'}</code>
@@ -130,6 +131,7 @@ export function FtpPanel({ active, visible, hide, onRunning }: Props) {
         <div className="ftp-row">
           <select required value={ip} onChange={e => setIP(e.target.value)} aria-label="FTP 监听网卡">
             <option value="">请选择本机 IPv4</option>
+            <option value="0.0.0.0">所有 IPv4 网卡</option>
             {addresses.map(a => <option key={`${a.ip}:${a.name}`} value={a.ip}>
               {a.ip === local ? '当前会话 · ' : ''}{a.ip} · {a.name}
             </option>)}

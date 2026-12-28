@@ -265,8 +265,11 @@ func TestValidation(t *testing.T) {
 		t.Fatal("port conflict ignored")
 	}
 	cfg.IP = "0.0.0.0"
-	if other.Start(cfg) == nil {
-		other.Close()
-		t.Fatal("wildcard accepted")
+	if err := other.Start(cfg); err != nil {
+		t.Fatal("wildcard listener rejected", err)
 	}
+	if got := other.Snapshot().Config.IP; got != "0.0.0.0" {
+		t.Fatalf("wildcard bind status = %q", got)
+	}
+	other.Close()
 }

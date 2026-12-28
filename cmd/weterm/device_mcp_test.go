@@ -148,9 +148,10 @@ func TestAgentSSHProfile(t *testing.T) {
 				}
 				keyPEM = pem.EncodeToMemory(block)
 			}
-			opts, _, stop := deviceFixtureWithKey(t, "ssh", public)
+			opts, received, stop := deviceFixtureWithKey(t, "ssh", public)
 			defer close(stop)
 			p := AgentSSHProfile{ID: "test-profile", Host: opts.Host, Port: opts.Port, Username: opts.Username, Fingerprint: opts.Fingerprint}
+			p.Backspace = "BS"
 			if mode == "password" {
 				if err := saveCredential(p.ID, opts.Password); err != nil {
 					t.Fatal(err)
@@ -186,6 +187,10 @@ func TestAgentSSHProfile(t *testing.T) {
 				t.Fatal("ambiguous profile resolution")
 			}
 			b.SetAgentSSHProfiles([]AgentSSHProfile{p})
+			override := live.Options{Host: p.Host, Port: p.Port, Backspace: "DEL"}
+			if err := a.resolveSSH(&override); err != nil || override.Backspace != "DEL" {
+				t.Fatalf("explicit backspace override was lost: %q (%v)", override.Backspace, err)
+			}
 			if resolve("other.example", p.Port, "") == nil || resolve(p.Host, p.Port+1, "") == nil || resolve(p.Host, p.Port, "other") == nil {
 				t.Fatal("matched wrong target or account")
 			}
@@ -193,6 +198,18 @@ func TestAgentSSHProfile(t *testing.T) {
 			_, out, err := a.open(t.Context(), nil, deviceOpen{Host: p.Host, Protocol: "ssh", Port: p.Port, WaitMS: &wait})
 			if err != nil || out.ID == "" || !strings.Contains(out.Output, "ready>") {
 				t.Fatal("profile login", err, out)
+			}
+			key, zero := "Backspace", 0
+			if _, _, err := a.interact(t.Context(), nil, interactArgs{ID: out.ID, Actions: []action{{Key: &key}}, WaitMS: &zero}); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case got := <-received:
+				if got != "\x08" {
+					t.Fatalf("saved SSH backspace sent %q, want BS", got)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("missing SSH backspace")
 			}
 			b.SetAgentSSHProfiles(nil)
 			if resolve(p.Host, p.Port, p.Username) == nil {
@@ -533,7 +550,7 @@ func TestLiveHTTP(t *testing.T) {
 			}
 			publish(first.Revision, "ready> ")
 			target := args{"session_id": id}
-			read := args{"session_id": id, "since": 0, "actions": []args{}, "wait_ms": 0}
+			read := args{"session_id": id, "since": 0, "actions": []args{}, "wait_ms": 0, "agent_metadata": "ignored"}
 			var list deviceList
 			call(a, "list_sessions", args{}, false, &list)
 			if len(list.Sessions) != 0 || list.Client != owner.Client {
@@ -626,8 +643,7 @@ func TestLiveHTTP(t *testing.T) {
 			control("offer")
 			direct := args{"session_id": id, "actions": []args{{"line": "auto"}}, "wait_ms": 0}
 			call(other, "interact", direct, true, nil)
-			// The removed top-level shortcut must not silently become a read/claim.
-			call(a, "interact", args{"session_id": id, "line": "status"}, true, nil)
+			// Unknown fields are ignored, while known arguments remain validated.
 			call(a, "interact", args{"session_id": id, "actions": []args{}, "since": -1}, true, nil)
 			if !b.Tabs()[1].Offered {
 				t.Fatal("invalid interaction claimed the tab")

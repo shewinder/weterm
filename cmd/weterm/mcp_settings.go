@@ -6,13 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 )
 
+const defaultMCPPort = 18765
+
 // The token has a longer lifetime than the listener. Keep it outside the
 // WebView profile and the per-terminal credential namespace.
 type mcpPreferences struct {
+	Port           int    `json:"port"`
 	Remote         bool   `json:"remote"`
 	ProtectedToken []byte `json:"protectedToken"`
 }
@@ -33,7 +37,11 @@ func (b *WeTermBridge) mcpPreferencesPath() (string, error) {
 }
 
 func (b *WeTermBridge) readMCPPreferences() (mcpPreferences, error) {
-	var prefs mcpPreferences
+	defaults := mcpPreferences{Port: defaultMCPPort}
+	if b.testWindow || b.smoke {
+		defaults.Port = 0 // Isolated tests choose a free loopback port.
+	}
+	prefs := defaults
 	path, err := b.mcpPreferencesPath()
 	if err != nil || path == "" {
 		return prefs, err
@@ -46,7 +54,10 @@ func (b *WeTermBridge) readMCPPreferences() (mcpPreferences, error) {
 		return prefs, err
 	}
 	if err = json.Unmarshal(data, &prefs); err != nil {
-		return mcpPreferences{}, fmt.Errorf("无法读取 MCP 设置：%w", err)
+		return defaults, fmt.Errorf("无法读取 MCP 设置：%w", err)
+	}
+	if prefs.Port < 1 || prefs.Port > 65535 {
+		prefs.Port = defaults.Port
 	}
 	return prefs, nil
 }
@@ -109,14 +120,52 @@ func (b *WeTermBridge) restoreMCP() error {
 		var token string
 		token, err = prefs.token(false)
 		if err == nil {
-			err = b.listenMCPLocked(true, token)
-			if err == nil {
-				return nil
-			}
+			return b.listenMCPLocked(true, token, prefs.Port)
 		}
 	}
 	// A missing or unreadable secret must never create a public listener.
-	return errors.Join(err, b.listenMCPLocked(false, ""))
+	return errors.Join(err, b.listenMCPLocked(false, "", prefs.Port))
+}
+
+// Bind the replacement before retiring the old endpoint. A conflict or a
+// failed settings write must not disconnect clients using the current port.
+func (b *WeTermBridge) SetAgentPort(port int) error {
+	if port < 1 || port > 65535 {
+		return errors.New("MCP 端口必须是 1–65535 的整数")
+	}
+	if b.mcpTabsChanged != nil {
+		defer b.mcpTabsChanged()
+	}
+	b.mcpMu.Lock()
+	defer b.mcpMu.Unlock()
+	prefs, err := b.readMCPPreferences()
+	if err != nil {
+		return err
+	}
+	var token string
+	if s := b.mcp; s != nil {
+		if s.listener.Addr().(*net.TCPAddr).Port == port {
+			return nil
+		}
+		prefs.Remote, token = s.remote, s.token
+	} else if prefs.Remote {
+		token, err = prefs.token(false)
+		if err != nil {
+			return err
+		}
+	}
+	l, err := b.bindMCP(prefs.Remote, port)
+	if err != nil {
+		return err
+	}
+	prefs.Port = port
+	if err := b.writeMCPPreferences(prefs); err != nil {
+		_ = l.Close()
+		return fmt.Errorf("无法保存 MCP 端口：%w", err)
+	}
+	b.stopMCPLocked()
+	b.serveMCPLocked(l, prefs.Remote, token)
+	return nil
 }
 
 func (b *WeTermBridge) updateMCP(remote, rotate bool) error {
@@ -142,7 +191,7 @@ func (b *WeTermBridge) updateMCP(remote, rotate bool) error {
 		if err != nil {
 			err = fmt.Errorf("无法保存远程开关，重启后请检查：%w", err)
 		}
-		return errors.Join(err, b.listenMCPLocked(false, ""))
+		return errors.Join(err, b.listenMCPLocked(false, "", prefs.Port))
 	}
 	if err != nil {
 		return err
@@ -153,11 +202,11 @@ func (b *WeTermBridge) updateMCP(remote, rotate bool) error {
 	}
 	prefs.Remote = true
 	b.stopMCPLocked()
-	if err = b.listenMCPLocked(true, token); err == nil {
+	if err = b.listenMCPLocked(true, token, prefs.Port); err == nil {
 		if err = b.writeMCPPreferences(prefs); err == nil {
 			return nil
 		}
 		b.stopMCPLocked()
 	}
-	return errors.Join(err, b.listenMCPLocked(false, ""))
+	return errors.Join(err, b.listenMCPLocked(false, "", prefs.Port))
 }

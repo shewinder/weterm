@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/sys/windows"
 	"weterm.local/weterm/internal/ftp"
 )
 
@@ -126,6 +127,8 @@ type mcpService struct {
 type AgentAccess struct {
 	Ready  bool     `json:"ready"`
 	Remote bool     `json:"remote"`
+	Port   int      `json:"port"`
+	Error  string   `json:"error"`
 	URLs   []string `json:"urls"`
 }
 
@@ -135,11 +138,12 @@ func (b *WeTermBridge) GetAgentAccess() AgentAccess {
 	defer b.mcpMu.Unlock()
 	s := b.mcp
 	if s == nil {
-		return AgentAccess{URLs: []string{}}
+		prefs, _ := b.readMCPPreferences()
+		return AgentAccess{Port: prefs.Port, Remote: prefs.Remote, Error: b.mcpListenError, URLs: []string{}}
 	}
-	port := strconv.Itoa(s.listener.Addr().(*net.TCPAddr).Port)
-	url := func(ip string) string { return "http://" + net.JoinHostPort(ip, port) + "/mcp" }
-	a := AgentAccess{Ready: true, Remote: s.remote, URLs: []string{url("127.0.0.1")}}
+	port := s.listener.Addr().(*net.TCPAddr).Port
+	url := func(ip string) string { return "http://" + net.JoinHostPort(ip, strconv.Itoa(port)) + "/mcp" }
+	a := AgentAccess{Ready: true, Remote: s.remote, Port: port, URLs: []string{url("127.0.0.1")}}
 	if s.remote && !b.testWindow {
 		addresses, _ := ftp.Addresses()
 		for _, addr := range addresses {
@@ -170,26 +174,43 @@ func (b *WeTermBridge) ResetAgentToken() error {
 	return b.updateMCP(true, true)
 }
 
-func agentAddress(remote, test bool) string {
-	if test {
-		return "127.0.0.1:0"
+func agentAddress(remote, test bool, port int) string {
+	host := "127.0.0.1"
+	if remote && !test {
+		host = "0.0.0.0"
 	}
-	if remote {
-		return "0.0.0.0:8765"
-	}
-	return "127.0.0.1:8765"
+	return net.JoinHostPort(host, strconv.Itoa(port))
 }
 
-// Called with mcpMu held. Rebinding is needed only on a mode or token change.
-func (b *WeTermBridge) listenMCPLocked(remote bool, token string) error {
+func (b *WeTermBridge) bindMCP(remote bool, port int) (net.Listener, error) {
+	addr := agentAddress(remote, b.testWindow || b.smoke, port)
+	l, err := net.Listen("tcp4", addr)
+	switch {
+	case errors.Is(err, windows.WSAEADDRINUSE):
+		return nil, fmt.Errorf("MCP 端口 %d 已被占用，请更换端口或关闭占用程序", port)
+	case errors.Is(err, windows.WSAEACCES):
+		return nil, fmt.Errorf("系统不允许监听 MCP 端口 %d，请更换端口", port)
+	case err != nil:
+		return nil, fmt.Errorf("MCP 监听失败：%w", err)
+	}
+	return l, nil
+}
+
+func (b *WeTermBridge) listenMCPLocked(remote bool, token string, port int) error {
 	if remote && token == "" {
 		return errors.New("缺少远程访问令牌")
 	}
-	addr := agentAddress(remote, b.testWindow || b.smoke)
-	l, err := net.Listen("tcp4", addr)
+	l, err := b.bindMCP(remote, port)
 	if err != nil {
-		return fmt.Errorf("MCP 监听失败：%w", err)
+		b.mcpListenError = err.Error()
+		return err
 	}
+	b.serveMCPLocked(l, remote, token)
+	return nil
+}
+
+func (b *WeTermBridge) serveMCPLocked(l net.Listener, remote bool, token string) {
+	b.mcpListenError = ""
 	handler, detach := newDeviceHTTP(&b.network, b.mcpTabsChanged)
 	srv := &http.Server{Handler: agentHandler(handler, remote, token), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 32 << 10}
 	s := &mcpService{srv, l, detach, remote, token}
@@ -200,6 +221,7 @@ func (b *WeTermBridge) listenMCPLocked(remote bool, token string) error {
 			b.mcpMu.Lock()
 			current := b.mcp == s
 			if current {
+				b.mcpListenError = "MCP 监听已停止，请重试"
 				b.stopMCPLocked()
 			}
 			b.mcpMu.Unlock()
@@ -208,7 +230,6 @@ func (b *WeTermBridge) listenMCPLocked(remote bool, token string) error {
 			}
 		}
 	}()
-	return nil
 }
 func (b *WeTermBridge) stopMCPLocked() {
 	if s := b.mcp; s != nil {

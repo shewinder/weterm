@@ -16,6 +16,7 @@ type AgentSSHProfile struct {
 	Username    string `json:"username"`
 	Fingerprint string `json:"fingerprint"`
 	KeyPath     string `json:"keyPath"`
+	Backspace   string `json:"backspace"`
 }
 
 func (b *WeTermBridge) SetAgentSSHProfiles(profiles []AgentSSHProfile) {
@@ -63,5 +64,8 @@ func (a *deviceAgent) resolveSSH(o *live.Options) error {
 	}
 	o.Host, o.Username, o.Password = match.Host, match.Username, password
 	o.Fingerprint, o.KeyPath = match.Fingerprint, match.KeyPath
+	if o.Backspace == "" {
+		o.Backspace = match.Backspace
+	}
 	return nil
 }

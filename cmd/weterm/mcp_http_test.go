@@ -2,15 +2,20 @@ package main
 
 import (
 	"context"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestAgentAuth(t *testing.T) {
-	if agentAddress(true, false) != "0.0.0.0:8765" || agentAddress(false, false) != "127.0.0.1:8765" || agentAddress(true, true) != "127.0.0.1:0" {
+	if agentAddress(true, false, defaultMCPPort) != "0.0.0.0:18765" || agentAddress(false, false, defaultMCPPort) != "127.0.0.1:18765" || agentAddress(true, true, 0) != "127.0.0.1:0" {
 		t.Fatal("bind address")
 	}
 	h := agentHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }), true, "fixture")
@@ -32,6 +37,134 @@ func TestAgentAuth(t *testing.T) {
 				t.Fatal(method, w.Code, tc.want)
 			}
 		}
+	}
+}
+
+func TestAgentPortDefaults(t *testing.T) {
+	b := &WeTermBridge{mcpSettingsDir: t.TempDir()}
+	if a := b.GetAgentAccess(); a.Port != 18765 || a.Ready {
+		t.Fatal(a)
+	}
+	path, err := b.mcpPreferencesPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range []string{`{"remote":false}`, `{"port":0}`, `{"port":65536}`} {
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if a := b.GetAgentAccess(); a.Port != defaultMCPPort {
+			t.Fatal(a)
+		}
+	}
+}
+
+func TestAgentPortChange(t *testing.T) {
+	b := &WeTermBridge{testWindow: true, mcpSettingsDir: t.TempDir(), mcpTabsChanged: func() {}}
+	defer b.stopMCP()
+	if err := b.restoreMCP(); err != nil {
+		t.Fatal(err)
+	}
+	local := b.GetAgentAccess()
+	occupied, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	port := occupied.Addr().(*net.TCPAddr).Port
+	for _, bad := range []int{-1, 0, 65536, port} {
+		err := b.SetAgentPort(bad)
+		if err == nil || (bad == port && !strings.Contains(err.Error(), "占用")) {
+			t.Fatalf("port %d: %v", bad, err)
+		}
+		if a := b.GetAgentAccess(); !a.Ready || a.Port != local.Port {
+			t.Fatal(a)
+		}
+	}
+	if err := occupied.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetAgentPort(port); err != nil {
+		t.Fatal(err)
+	}
+	check := func(remote bool, want int) {
+		t.Helper()
+		a := b.GetAgentAccess()
+		if !a.Ready || a.Remote != remote || a.Port != want || a.Error != "" || len(a.URLs) != 1 || a.URLs[0] != "http://127.0.0.1:"+strconv.Itoa(want)+"/mcp" {
+			t.Fatal(a)
+		}
+	}
+	check(false, port)
+	if err := b.SetRemoteAccess(true); err != nil {
+		t.Fatal(err)
+	}
+	check(true, port)
+	token := b.GetAgentToken()
+	if err := b.SetAgentPort(local.Port); err != nil {
+		t.Fatal(err)
+	}
+	check(true, local.Port)
+	if token == "" || token != b.GetAgentToken() {
+		t.Fatal("token changed on port update")
+	}
+	b.stopMCP()
+	if err := b.restoreMCP(); err != nil {
+		t.Fatal(err)
+	}
+	check(true, local.Port)
+	if err := b.SetRemoteAccess(false); err != nil {
+		t.Fatal(err)
+	}
+	check(false, local.Port)
+	b.stopMCP()
+	if err := b.restoreMCP(); err != nil {
+		t.Fatal(err)
+	}
+	check(false, local.Port)
+}
+
+func TestAgentPortStartupConflict(t *testing.T) {
+	occupied, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	port := occupied.Addr().(*net.TCPAddr).Port
+	b := &WeTermBridge{testWindow: true, mcpSettingsDir: t.TempDir(), mcpTabsChanged: func() {}}
+	defer b.stopMCP()
+	if err := b.restoreMCP(); err != nil {
+		t.Fatal(err)
+	}
+	free := b.GetAgentAccess().Port
+	b.stopMCP()
+	prefs := mcpPreferences{Port: port}
+	token, err := prefs.token(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefs.Remote = true
+	if err := b.writeMCPPreferences(prefs); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.restoreMCP(); err == nil {
+		t.Fatal("expected conflict")
+	}
+	if a := b.GetAgentAccess(); a.Ready || !a.Remote || a.Port != port || !strings.Contains(a.Error, "占用") {
+		t.Fatal(a)
+	}
+	if err := b.SetAgentPort(free); err != nil {
+		t.Fatal(err)
+	}
+	if a := b.GetAgentAccess(); !a.Ready || !a.Remote || a.Port != free || a.Error != "" || b.GetAgentToken() != token {
+		t.Fatal(a)
+	}
+	resp, err := http.Get(b.GetAgentAccess().URLs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatal("authentication missing after recovery")
 	}
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { ArrowRight, Bookmark, Check, ChevronDown, History, KeyRound, LoaderCircle, Server, SlidersHorizontal, Terminal, Trash2 } from 'lucide-react'
-import { endpoint, label, profile, type Profile } from './profiles'
+import { endpoint, label, profile, sameLogin, type Profile } from './profiles'
 import { NetworkArt } from './NetworkArt'
 import { WeTermBridge as bridge } from './adapter'
 
@@ -25,17 +25,27 @@ export function Connect({ initial, recent, groups, busy, connect, save, pick, qu
   const [password, setPassword] = useState('')
   const [savePassword, setSavePassword] = useState(false)
   const [hasSavedPassword, setHasSavedPassword] = useState(false)
+  // Picking a different entry remounts the form. Saving this form must not
+  // start a second credential read while its new password is being written.
+  const [credentialID] = useState(initial.id)
+  const [loading, setLoading] = useState(!!credentialID)
+  const [saving, setSaving] = useState(false)
   const ssh = draft.protocol === 'ssh'
   useEffect(() => {
     let live = true
-    if (initial.id && initial.protocol === 'ssh') {
-      void bridge.loadCredential(initial.id).then(value => {
+    if (credentialID) {
+      void bridge.loadCredential(credentialID).then(value => {
         if (live && value) { setPassword(value); setSavePassword(true); setHasSavedPassword(true) }
-      }).catch(() => {})
-    } else { setPassword(''); setSavePassword(false); setHasSavedPassword(false) }
+      }).catch(() => {
+        if (live) setError('无法读取已保存的密码，请手动输入。')
+      }).finally(() => { if (live) setLoading(false) })
+    }
     return () => { live = false }
-  }, [initial.id, initial.protocol])
+  }, [credentialID])
   function change(patch: Partial<Profile>) {
+    if ('protocol' in patch || (hasSavedPassword && ('host' in patch || 'port' in patch || 'username' in patch))) {
+      setPassword(''); setSavePassword(false); setHasSavedPassword(false)
+    }
     setDraft(old => ({ ...old, ...patch })); setSaved(false); setError('')
   }
   function protocol(next: 'telnet' | 'ssh') {
@@ -46,40 +56,45 @@ export function Connect({ initial, recent, groups, busy, connect, save, pick, qu
   }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
-    if (busy) return
+    if (busy || loading || saving) return
     const form = e.currentTarget
     const item = profile({ ...draft, port: Number(port) })
     if (!item.host || /[\s@\/\\\[\]]/.test(item.host) || item.host.split(':').length === 2) {
       setError('请输入有效的主机名或 IP 地址，端口请单独填写。')
       return
     }
-    if ((e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'save') {
-      const entry = { ...item, id: item.id || crypto.randomUUID() }
-      try {
-        if (save(entry)) {
-          if (ssh && savePassword && password) await bridge.saveCredential(entry.id, password)
-          else if (entry.id && !savePassword) await bridge.saveCredential(entry.id, '')
-          setDraft(entry); setSaved(true); setHasSavedPassword(ssh && savePassword && !!password)
-        }
-      } catch (err) { setError(`会话已保存，但密码保存失败：${String(err)}`) }
-      return
+    const saveOnly = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'save'
+    if (!saveOnly && ssh && !item.username) {
+      setError('请输入 SSH 用户名。'); return
     }
-    const enteredPassword = password
-    const keyPassword = (form.elements.namedItem('keyPassword') as HTMLInputElement | null)?.value ?? ''
-    if (ssh && !item.username) {
-      setError('请输入 NAS 的 SSH 用户名。'); return
-    }
-    setPassword('')
+    // Connecting to an edited target must not overwrite the original account.
+    if (!saveOnly && !sameLogin(item, initial)) item.id = ''
     const passField = form.elements.namedItem('keyPassword') as HTMLInputElement | null
-    if (passField) passField.value = ''
+    const keyPassword = passField?.value ?? ''
+    const remember = savePassword && !!password
     setError('')
+    setSaving(true)
     try {
-      if (item.id && savePassword && enteredPassword) await bridge.saveCredential(item.id, enteredPassword)
-      else if (item.id && !savePassword) await bridge.deleteCredential(item.id)
-      await connect({...item, keyPassword}, enteredPassword)
+      if (saveOnly || (!item.id && remember)) {
+        item.id ||= crypto.randomUUID()
+        if (!save(item)) return
+        setDraft(item)
+      }
+      if (item.id) {
+        if (remember) await bridge.saveCredential(item.id, password)
+        else if (initial.id) await bridge.deleteCredential(item.id)
+        setHasSavedPassword(remember)
+      }
+      if (saveOnly) {
+        setSaved(true)
+        return
+      }
+      if (passField) passField.value = ''
+      await connect({...item, keyPassword}, password)
+      setPassword('')
     } catch (e) {
       setError(String(e))
-    }
+    } finally { setSaving(false) }
   }
   return <div className="start-page">
     <div className="start-content">
@@ -89,7 +104,7 @@ export function Connect({ initial, recent, groups, busy, connect, save, pick, qu
         <p>{draft.id ? label(draft) : '输入设备地址，开启终端会话'}</p>
       </div>
       <form className="connection-form" autoComplete="off" onSubmit={submit}>
-        <fieldset disabled={busy}>
+        <fieldset disabled={busy || loading || saving}>
           <div className="protocol" role="group" aria-label="连接协议">
             <button type="button" aria-pressed={!ssh} onClick={() => protocol('telnet')}><Terminal/>Telnet</button>
             <button type="button" aria-pressed={ssh} onClick={() => protocol('ssh')}><KeyRound/>SSH</button>
@@ -98,21 +113,21 @@ export function Connect({ initial, recent, groups, busy, connect, save, pick, qu
             <label>主机地址<div className="host-input"><Server/><input name="host" placeholder="IP 地址或主机名" required autoFocus spellCheck={false}
               value={draft.host} onChange={e => change({ host: e.target.value })}/></div></label>
             <label>端口<input name="port" type="number" min={1} max={65535} required value={port}
-              onChange={e => { setPort(e.target.value); change({}) }}/></label>
+              onChange={e => { setPort(e.target.value); change({port:Number(e.target.value)}) }}/></label>
           </div>
-          {ssh && <>
-            <div className="field-pair">
-              <label>用户名<input name="username" autoFocus={!draft.username} value={draft.username} onChange={e => change({username:e.target.value})}/></label>
-              <label>密码<input type="password" name="password" autoFocus={!!draft.username} value={password} placeholder="私钥认证时留空" autoComplete="new-password" onChange={e => setPassword(e.target.value)}/></label>
-            </div>
-            <label className="save-password"><input type="checkbox" checked={savePassword} onChange={e => setSavePassword(e.target.checked)}/>记住密码{hasSavedPassword && <span>已保存</span>}</label>
-          </>}
+          <div className="field-pair">
+            <label>用户名<input name="username" value={draft.username} placeholder={ssh ? undefined : '可选'} onChange={e => change({username:e.target.value})}/></label>
+            <label>密码<input type="password" name="password" value={password} placeholder={ssh ? '私钥认证时留空' : '可选'} autoComplete="new-password"
+              onChange={e => { setPassword(e.target.value); setHasSavedPassword(false); setSaved(false) }}/></label>
+          </div>
+          <label className="save-password"><input type="checkbox" checked={savePassword} onChange={e => { setSavePassword(e.target.checked); setSaved(false) }}/>记住密码{hasSavedPassword && savePassword && <span>已保存</span>}</label>
           <button type="button" className="advanced" aria-expanded={details} onClick={() => setDetails(!details)}>
             <SlidersHorizontal/>更多设置 <span>{draft.encoding} · {draft.enter}</span><ChevronDown/>
           </button>
           {details && <div className="field-pair">
             <label>字符编码<select value={draft.encoding} onChange={e => change({ encoding:e.target.value })}><option>UTF-8</option><option>GBK</option></select></label>
             <label>回车方式<select value={draft.enter} onChange={e => change({ enter:e.target.value })}><option>CRLF</option><option>CR</option><option>LF</option></select></label>
+            <label>退格方式<select aria-label="退格方式" value={draft.backspace} onChange={e => change({backspace:e.target.value})}><option value="DEL">DEL</option><option value="BS">BS</option></select></label>
             <label>会话名称<input name="name" value={draft.name} placeholder="默认使用主机地址" maxLength={64} onChange={e => change({name:e.target.value})}/></label>
             <label>分组<input name="group" value={draft.group} list="groups" placeholder="未分组" maxLength={40} onChange={e => change({group:e.target.value})}/></label>
             {ssh && <><label>私钥文件<input name="keyPath" value={draft.keyPath} placeholder="默认私钥" spellCheck={false} onChange={e => change({keyPath:e.target.value})}/></label>

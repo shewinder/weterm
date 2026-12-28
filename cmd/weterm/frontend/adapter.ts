@@ -12,6 +12,8 @@ export interface Address {
 export interface AgentAccess {
   ready: boolean;
   remote: boolean;
+  port: number;
+  error: string;
   urls: string[];
 }
 
@@ -26,6 +28,7 @@ export interface AgentSSHProfile {
   username: string;
   fingerprint: string;
   keyPath: string;
+  backspace: string;
 }
 
 export interface Config {
@@ -53,6 +56,7 @@ export interface Options {
   protocol: string;
   encoding: string;
   enter: string;
+  backspace: string;
   username: string;
   password: string;
   fingerprint: string;
@@ -136,6 +140,11 @@ export const WeTermBridge = {
   resetAgentToken: bind<[], void>("WeTermBridge.ResetAgentToken", () => []),
   resizeManual: bind<[string, number, number], void>("WeTermBridge.ResizeManual", (id: string, cols: number, rows: number) => [id, cols, rows]),
   saveCredential: bind<[string, string], void>("WeTermBridge.SaveCredential", (id: string, password: string) => [id, password]),
+  /**
+   * Bind the replacement before retiring the old endpoint. A conflict or a
+   * failed settings write must not disconnect clients using the current port.
+   */
+  setAgentPort: bind<[number], void>("WeTermBridge.SetAgentPort", (port: number) => [port]),
   setAgentSSHProfiles: bind<[AgentSSHProfile[]], void>("WeTermBridge.SetAgentSSHProfiles", (profiles: AgentSSHProfile[]) => [profiles]),
   setRemoteAccess: bind<[boolean], void>("WeTermBridge.SetRemoteAccess", (remote: boolean) => [remote]),
   /** Drives the operator controls only inside the isolated --smoke instance. */

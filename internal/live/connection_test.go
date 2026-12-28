@@ -96,6 +96,36 @@ func TestLoopbackTelnet(t *testing.T) {
 		t.Fatal("no bytes")
 	}
 }
+
+func TestBackspaceWireByte(t *testing.T) {
+	for _, tc := range []struct{ mode, want string }{
+		{"", "x\x7f\r\n"}, {"DEL", "x\x7f\r\n"}, {"BS", "x\x08\r\n"},
+	} {
+		t.Run("mode="+tc.mode, func(t *testing.T) {
+			l, opts := fixture(t)
+			opts.Backspace = tc.mode
+			tr, err := Connect(t.Context(), opts, func() {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tr.Close()
+			conn, err := l.Accept()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if _, err := tr.Exchange("x\x7f\r", 0); err != nil {
+				t.Fatal(err)
+			}
+			_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+			got := make([]byte, len(tc.want))
+			if _, err := io.ReadFull(conn, got); err != nil || string(got) != tc.want {
+				t.Fatalf("received %q, want %q: %v", got, tc.want, err)
+			}
+		})
+	}
+}
+
 func TestSSHLoopback(t *testing.T) {
 	for _, match := range []bool{true, false} {
 		t.Run(strconv.FormatBool(match), func(t *testing.T) {

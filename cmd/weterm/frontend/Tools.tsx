@@ -35,23 +35,25 @@ export function Settings({ prefs, update }: {prefs: Preferences; update: (p: Pre
 
 export function AgentPanel({ ready, peers, create, onReady }: { ready: boolean; peers: string[]; create: () => void; onReady: (ready:boolean) => void }) {
   const [access,setAccess] = useState<AgentAccess>()
+  const [port,setPort] = useState('')
+  const portNumber = Number(port)
+  const validPort = /^\d+$/.test(port) && portNumber >= 1 && portNumber <= 65535
   const [busy,setBusy] = useState(false)
   const [token,setToken] = useState('')
   const [error,setError] = useState('')
   useEffect(() => {
     let active = true
     void agentBridge.getAgentAccess().then(a => {
-      if (active) { setAccess(a); onReady(a.ready) }
+      if (active) { setAccess(a); setPort(String(a.port)); onReady(a.ready) }
     }).catch(e => { if (active) setError(String(e)) })
     return () => { active = false }
   }, [onReady])
   const [confirmReset,setConfirmReset] = useState(false)
-  async function switchMode(remote:boolean, reset = false) {
+  async function apply(change: () => Promise<void>) {
     setConfirmReset(false)
     setBusy(true); setError(''); setToken('')
     try {
-      if (reset) await agentBridge.resetAgentToken()
-      else await agentBridge.setRemoteAccess(remote)
+      await change()
     }
     catch (e) { setError(String(e)) }
     try {
@@ -63,10 +65,25 @@ export function AgentPanel({ ready, peers, create, onReady }: { ready: boolean; 
   return <>
     <div className="agent-info"><i className={`led ${ready ? '' : 'offline'}`}/>{ready ? 'Streamable HTTP · SSH / Telnet' : 'MCP 服务不可用'}</div>
     <div className="agent-access">
-      <label>远程接入<input type="checkbox" disabled={busy || !access} checked={!!access?.remote} onChange={e => void switchMode(e.target.checked)}/></label>
-      {!ready && <button className="secondary" disabled={busy} onClick={() => void switchMode(false)}>重试本机监听</button>}
+      <form className="agent-port" onSubmit={e => {
+        e.preventDefault()
+        if (validPort && !busy) void apply(() => agentBridge.setAgentPort(portNumber))
+      }}>
+        <label htmlFor="mcp-port">监听端口</label>
+        <input id="mcp-port" type="number" min="1" max="65535" required disabled={busy || !access}
+          value={port} onChange={e => { setPort(e.target.value); setError('') }}/>
+        <button className="secondary" disabled={busy || !validPort || (ready && portNumber === access?.port)}>
+          {!ready && portNumber === access?.port ? '重试监听' : '应用端口'}
+        </button>
+      </form>
+      {access && !validPort ? <small>请输入 1–65535 的整数</small> :
+        <small>本机与远程共用端口。更改后请更新 Agent 地址并重新连接。</small>}
+      <label>远程接入<input type="checkbox" disabled={busy || !access} checked={!!access?.remote} onChange={e => {
+        const remote = e.target.checked
+        void apply(() => agentBridge.setRemoteAccess(remote))
+      }}/></label>
       {access?.urls.map(url => <input aria-label="MCP 地址" key={url} readOnly value={url} onClick={e => e.currentTarget.select()}/>)}
-      {access?.remote && <>
+      {access?.ready && access.remote && <>
         <small>所有 IPv4 网卡 · 明文 HTTP，仅限可信网络或 VPN</small>
         <button disabled={busy} className="secondary" onClick={async () => {
           if (token) { setToken(''); return }
@@ -74,11 +91,11 @@ export function AgentPanel({ ready, peers, create, onReady }: { ready: boolean; 
         }}>{token ? '隐藏令牌' : '显示 Bearer 令牌'}</button>
         {confirmReset ? <div>
           <button disabled={busy} className="secondary" onClick={() => setConfirmReset(false)}>取消</button>
-          <button disabled={busy} className="danger" onClick={() => void switchMode(true,true)}>确认重置并停用旧令牌</button>
+          <button disabled={busy} className="danger" onClick={() => void apply(() => agentBridge.resetAgentToken())}>确认重置并停用旧令牌</button>
         </div> : <button disabled={busy} onClick={() => setConfirmReset(true)}>重置令牌</button>}
         {token && <input aria-label="Bearer 令牌" readOnly value={token} onClick={e => e.currentTarget.select()}/>}
       </>}
-      {error && <div role="alert">{error}</div>}
+      {(error || access?.error) && <div role="alert">{error || access?.error}</div>}
     </div>
     <div className="peer-list">{peers.length ? peers.join('　·　') : '暂无已连接客户端'}</div>
     <p>Agent 可直接新建 SSH / Telnet 连接。已有标签需要你委托后才能接管。</p>

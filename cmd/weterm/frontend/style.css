@@ -230,6 +230,7 @@ dialog p { margin:12px 0; font-size:13px; color:var(--muted); line-height:1.8; o
 }
 
 .agent-access { display:grid; gap:10px; margin:14px 0; }
+.agent-port { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:12px; }
 .agent-access label { display:flex; align-items:center; justify-content:space-between; cursor:pointer; }
 .agent-access input[readonly] { width:100%; font:12px var(--mono); }
 .agent-access small { color:var(--muted); }

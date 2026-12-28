@@ -12,7 +12,7 @@ import { FtpPanel } from './FtpPanel'
 import { Connect } from './Connect'
 import { Sidebar, tabName, type Side, type TabMeta } from './Sidebar'
 import { AgentPanel, Dialog, Finder, Settings, shortcuts, type Tool } from './Tools'
-import { addRecent, defaults, endpoint, label, loadLibrary, profile, savedSSHProfiles, serialize, storageKey, type Library, type Profile } from './profiles'
+import { addRecent, currentProfile, defaults, endpoint, label, loadLibrary, profile, savedSSHProfiles, serialize, storageKey, type Library, type Profile } from './profiles'
 
 const TerminalPane = lazy(() => import('./TerminalPane'))
 const rail = [ ['sessions','会话管理',Monitor], ['favorites','我的收藏',Star], ['history','最近连接',History] ] as const
@@ -143,7 +143,7 @@ function App() {
   }
   function pick(p?: Profile) {
     if (connecting) return
-    setFormKey(n => n+1); setDraft(profile(p)); setTool(undefined); select(''); setError('')
+    setFormKey(n => n+1); setDraft(currentProfile(profile(p), latest.current.saved)); setTool(undefined); select(''); setError('')
   }
   function togglePanel(side: Side) {
     if (ftpOpen && window.innerWidth <= 1080) {
@@ -156,9 +156,9 @@ function App() {
     if (connecting) return
     setConnecting(true); setError('')
     try {
-      const {host,port,protocol,enter,encoding,username,fingerprint,keyPath,keyPassword} = item
-      const id = await bridge.connectManual({host,port,protocol,enter,encoding,username,fingerprint,keyPath,keyPassword,password})
-      setMeta(old => ({...old, [id]:{profile:item}}))
+      const {host,port,protocol,enter,backspace,encoding,username,fingerprint,keyPath,keyPassword} = item
+      const id = await bridge.connectManual({host,port,protocol,enter,backspace,encoding,username,fingerprint,keyPath,keyPassword,password})
+      setMeta(old => ({...old, [id]:{profile:profile(item)}}))
       await refresh(); select(id)
       const currentLibrary = latest.current
       store({...currentLibrary, recent:addRecent(currentLibrary.recent,item)})
@@ -168,21 +168,16 @@ function App() {
     } finally { setConnecting(false) }
   }
   async function quick(p: Profile) {
+    if (connecting) return
+    p = currentProfile(p, latest.current.saved)
     pick(p)
-    if (p.protocol === 'ssh') {
-      if (!p.username) return
-      let password = ''
-      if (p.id) {
-        try { password = await bridge.loadCredential(p.id) } catch { /* Fall back to the connection form. */ }
-      }
-      try { await connect(p, password) }
-      catch (error) {
-        if (!password && !p.keyPath) pick(p)
-        setError(String(error))
-      }
-      return
+    if (p.protocol === 'ssh' && !p.username) return
+    let password = ''
+    if (p.id) {
+      try { password = await bridge.loadCredential(p.id) }
+      catch { setError('无法读取已保存的密码，请手动输入。'); return }
     }
-    try { await connect(p, '') } catch { /* The connection error is shown by connect. */ }
+    try { await connect(p, password) } catch { /* The connection error is shown by connect. */ }
   }
   async function control(op: string) {
     if (!current || busy) return

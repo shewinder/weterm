@@ -32,6 +32,7 @@ type WeTermBridge struct {
 	smoke          bool
 	mcpMu          sync.Mutex
 	mcp            *mcpService
+	mcpListenError string
 
 	mcpTabsChanged func()
 	done           chan string

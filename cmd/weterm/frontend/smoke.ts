@@ -1,6 +1,6 @@
 import type { Terminal } from '@xterm/xterm'
 import { WeTermBridge as bridge, type Screen } from './adapter'
-import { addRecent, defaults, loadLibrary, parseTarget, profile, savedSSHProfiles, serialize } from './profiles'
+import { addRecent, currentProfile, defaults, loadLibrary, parseTarget, profile, savedSSHProfiles, serialize } from './profiles'
 
 function check(ok: boolean, label: string) {
   if (!ok) throw new Error(label)
@@ -37,6 +37,26 @@ async function workspaceSmoke() {
   check((await bridge.tabs()).length === 0, 'Unexpected startup tabs')
   check(!document.querySelector('.control, article'), 'Lab UI leaked into start page')
   await bridge.smokePreview('start')
+  click('.advanced')
+  await wait('backspace setting', () => !!document.querySelector('[aria-label="退格方式"]'))
+  const backspace = document.querySelector<HTMLSelectElement>('[aria-label="退格方式"]')!
+  check(backspace.value === 'DEL', 'Backspace default changed')
+  backspace.value = 'BS'
+  backspace.dispatchEvent(new Event('change', {bubbles:true}))
+  await wait('backspace override', () => document.querySelector<HTMLSelectElement>('[aria-label="退格方式"]')?.value === 'BS')
+  click('.advanced')
+  click('.mcp-tool')
+  const access = await bridge.getAgentAccess()
+  const portField = '#mcp-port'
+  const canApply = () => !!document.querySelector('.agent-port button:enabled')
+  await wait('MCP port loaded', () => document.querySelector<HTMLInputElement>(portField)?.value === String(access.port))
+  check(!canApply(), 'Unchanged port should not rebind')
+  input(portField, '65536')
+  await wait('MCP port validation', () => !!document.querySelector('#mcp-port:invalid') && !canApply())
+  input(portField, access.port === 18765 ? '18766' : '18765')
+  await wait('MCP port editable', canApply)
+  click('dialog h3 button')
+  await wait('MCP panel closed', () => !document.querySelector('dialog[open]'))
   const main = document.querySelector('main')!
   main.style.width = '764px'
   const form = document.querySelector('.connection-form')!
@@ -65,6 +85,7 @@ async function workspaceSmoke() {
   await wait('favorites panel', () => document.querySelector('h2')?.textContent === '我的收藏')
   click('.row-main')
   await wait('restore profile', () => document.querySelector<HTMLInputElement>('[name=host]')?.value === 'edge.example.test')
+  check(document.querySelector<HTMLSelectElement>('[aria-label="退格方式"]')?.value === 'BS', 'Missing saved backspace setting')
   check(document.querySelector<HTMLInputElement>('[name=username]')?.value === 'fixture', 'Missing saved SSH username')
   check(document.querySelector<HTMLInputElement>('[name=password]')?.value === '', 'Restored a password')
   click('[aria-label="会话管理"]')
@@ -72,7 +93,7 @@ async function workspaceSmoke() {
   const target = parseTarget('ssh://[2001:db8::1]:2222')
   check(target?.protocol === 'ssh' && target.port === 2222 && target.host === '2001:db8::1', 'IPv6 target')
   check(!parseTarget('host:65536') && !parseTarget('user:pass@host'), 'Invalid target')
-  const secret = { ...profile({ id:'fixture', host:'test.local' }), password:'never-store-me' }
+  const secret = { ...profile({ id:'fixture', host:'test.local', username:'operator' }), password:'never-store-me' }
   const historyEntry = profile({ protocol:'ssh', host:'nas.test', username:'private-user', fingerprint:'private-fingerprint' })
   const ssh = profile({id:'ssh-fixture', protocol:'ssh', host:'edge.example.test', username:'fixture'})
   const encoded = serialize({saved:[secret,ssh],recent:addRecent([],historyEntry),prefs:defaults})
@@ -80,6 +101,9 @@ async function workspaceSmoke() {
   const profiles = savedSSHProfiles(restored.saved)
   check(profiles.length === 1 && profiles[0].id === ssh.id && !('password' in profiles[0]) && !('keyPassword' in profiles[0]), 'Saved SSH profile index')
   check(!encoded.includes('never-store-me') && restored.saved[0].host === 'test.local', 'Profile persistence')
+  check(restored.saved[0].username === 'operator', 'Telnet username lost')
+  check(!currentProfile({...secret,host:'other.local'},restored.saved).id, 'Credential followed a changed host')
+  check(!currentProfile({...secret,protocol:'ssh'},restored.saved).id, 'Credential followed a changed protocol')
   check(restored.recent[0]?.host === 'nas.test' && restored.recent[0]?.username === 'private-user' && !restored.recent[0]?.fingerprint, 'Recent connections persist without host fingerprints')
   click('.finder-button')
   await wait('finder', () => !!document.querySelector('dialog[open] .finder input'))
@@ -89,6 +113,48 @@ async function workspaceSmoke() {
   await wait('prefill SSH connection', () => document.querySelector<HTMLInputElement>('[name=port]')?.value === '3022')
   click('.add')
   await wait('new Telnet connection', () => document.querySelector<HTMLInputElement>('[name=port]')?.value === '23')
+  await telnetFormSmoke()
+}
+
+// Stub only the storage and dial boundaries in the isolated WebView. The
+// real Windows store and Telnet transport are tested separately on loopback.
+async function telnetFormSmoke() {
+  const {saveCredential, loadCredential, deleteCredential, connectManual} = bridge
+  const vault = new Map<string,string>()
+  let connected = false
+  Object.assign(bridge, {
+    saveCredential: async (id:string, value:string) => { vault.set(id,value) },
+    loadCredential: async (id:string) => vault.get(id) ?? '',
+    deleteCredential: async (id:string) => { vault.delete(id) },
+    connectManual: async (o: Parameters<typeof connectManual>[0]) => {
+      connected = o.host === 'telnet.example.test' && o.protocol === 'telnet' && o.username === 'fixture' && o.password === 'test-only'
+      return 'net-form-test'
+    }
+  })
+  try {
+    input('[name=host]', 'telnet.example.test')
+    input('[name=username]', 'fixture')
+    input('[name=password]', 'test-only')
+    click('.save-password input')
+    click('[value=save]')
+    await wait('saved Telnet password', () => vault.size === 1 && !!document.querySelector('.save-password span'))
+    click('.add')
+    const entry = '.row-main[title*="telnet.example.test"]'
+    await wait('saved Telnet entry', () => !!document.querySelector(entry))
+    click(entry)
+    await wait('Telnet password restored', () => document.querySelector<HTMLInputElement>('[name=password]')?.value === 'test-only')
+    document.querySelector(entry)!.dispatchEvent(new MouseEvent('dblclick', {bubbles:true}))
+    await wait('Telnet quick login', () => connected && !!document.querySelector('.connection-form fieldset:enabled'))
+    click('.save-password input')
+    click('[value=save]')
+    await wait('forgotten Telnet password', () => vault.size === 0 && !!document.querySelector('[value=save]:enabled'))
+    click('.entry:has(.row-main[title*="telnet.example.test"]) [aria-label="删除会话配置"]')
+    await wait('delete Telnet entry', () => !!document.querySelector('dialog[open] .danger'))
+    click('dialog .danger')
+    await wait('Telnet entry removed', () => !document.querySelector(entry))
+  } finally {
+    Object.assign(bridge, {saveCredential,loadCredential,deleteCredential,connectManual})
+  }
 }
 
 async function screen(id: string, label: string, condition: (v: Screen) => boolean) {
@@ -184,6 +250,7 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
 
   click('.ftp-toggle')
   await wait('loopback option', () => !!document.querySelector('.ftp select option[value="127.0.0.1"]'))
+  check(!!document.querySelector('.ftp select option[value="0.0.0.0"]'), 'FTP wildcard bind option missing')
   await bridge.smokePreview('ftp')
   const ip = document.querySelector<HTMLSelectElement>('.ftp select')!
   ip.value = '127.0.0.1'

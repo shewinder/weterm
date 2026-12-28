@@ -108,7 +108,7 @@ func (s *Service) Start(c Config) error {
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(addrs, func(a Address) bool { return a.IP == c.IP }) {
+	if c.IP != "0.0.0.0" && !slices.ContainsFunc(addrs, func(a Address) bool { return a.IP == c.IP }) {
 		return errors.New("请选择已启用网卡的本地 IPv4 地址")
 	}
 	if c.Port < 1 || c.Port > 65535 {
@@ -140,12 +140,17 @@ func (s *Service) Start(c Config) error {
 		status: Status{Running: true, Config: c, User: "wt" + credential(3), Tasks: []Task{}, Log: []string{}},
 		settings: server.Settings{
 			Listener: ln, PublicHost: c.IP,
-			PassiveTransferPortRange:      server.PortRange{Start: 50000, End: 50100},
-			ActiveTransferPortNon20:       true,
-			ActiveTransferLocalIPResolver: func(server.ClientContext) net.IP { return net.ParseIP(c.IP) },
-			ActiveConnectionsCheck:        server.IPMatchRequired,
-			PasvConnectionsCheck:          server.IPMatchRequired,
-			IdleTimeout:                   180, ConnectionTimeout: 15,
+			PassiveTransferPortRange: server.PortRange{Start: 50000, End: 50100},
+			ActiveTransferPortNon20:  true,
+			ActiveTransferLocalIPResolver: func(server.ClientContext) net.IP {
+				if c.IP == "0.0.0.0" {
+					return nil
+				}
+				return net.ParseIP(c.IP)
+			},
+			ActiveConnectionsCheck: server.IPMatchRequired,
+			PasvConnectionsCheck:   server.IPMatchRequired,
+			IdleTimeout:            180, ConnectionTimeout: 15,
 			DisableSite: true, DisableMFMT: true,
 			DefaultTransferType:    server.TransferTypeBinary,
 			DisableASCIIConversion: true,

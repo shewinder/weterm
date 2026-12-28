@@ -225,12 +225,12 @@ func (s *labServer) server() *mcp.Server {
 
 func labTools(opts *mcp.ServerOptions, resolve func(*mcp.ServerSession) *labServer) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "weterm", Version: "0.6.0"}, opts)
-	mcp.AddTool(server, &mcp.Tool{Name: "open", Description: "Create a new in-memory WeTerm simulator tab. No network or shell. No host or credentials."}, withPeer(resolve, (*labServer).open))
-	mcp.AddTool(server, &mcp.Tool{Name: "interact", Description: "Only use simulated tabs you opened or explicitly claimed. Commands: help, echo, status, progress, clear. Mix line (text plus Enter), text and key objects in actions. Continue observing with actions=[] and since=revision. Quiet or timeout does not mean completion. If screen_pending, screen is empty; do not resend input."}, withPeer(resolve, (*labServer).interact))
-	mcp.AddTool(server, &mcp.Tool{Name: "close", Description: "Close and discard one simulator tab opened by this client."}, withPeer(resolve, (*labServer).close))
-	mcp.AddTool(server, &mcp.Tool{Name: "list_sessions", Description: "Show this client's Agent label and only its own and explicitly offered simulator tabs. Tell the user the label before requesting a loan."}, withPeer(resolve, (*labServer).list))
-	mcp.AddTool(server, &mcp.Tool{Name: "claim_session", Description: "Accept a simulator tab offered to this specific connection. Use interact with actions=[] and since=0 to observe the retained context."}, withPeer(resolve, (*labServer).claim))
-	mcp.AddTool(server, &mcp.Tool{Name: "release_session", Description: "Return a controlled simulator tab to the desktop, preserving its contents. A new grant is required to reclaim."}, withPeer(resolve, (*labServer).release))
+	addTool(server, &mcp.Tool{Name: "open", Description: "Create a new in-memory WeTerm simulator tab. No network or shell. No host or credentials."}, withPeer(resolve, (*labServer).open))
+	addTool(server, &mcp.Tool{Name: "interact", Description: "Only use simulated tabs you opened or explicitly claimed. Commands: help, echo, status, progress, clear. Mix line (text plus Enter), text and key objects in actions. Continue observing with actions=[] and since=revision. Quiet or timeout does not mean completion. If screen_pending, screen is empty; do not resend input."}, withPeer(resolve, (*labServer).interact))
+	addTool(server, &mcp.Tool{Name: "close", Description: "Close and discard one simulator tab opened by this client."}, withPeer(resolve, (*labServer).close))
+	addTool(server, &mcp.Tool{Name: "list_sessions", Description: "Show this client's Agent label and only its own and explicitly offered simulator tabs. Tell the user the label before requesting a loan."}, withPeer(resolve, (*labServer).list))
+	addTool(server, &mcp.Tool{Name: "claim_session", Description: "Accept a simulator tab offered to this specific connection. Use interact with actions=[] and since=0 to observe the retained context."}, withPeer(resolve, (*labServer).claim))
+	addTool(server, &mcp.Tool{Name: "release_session", Description: "Return a controlled simulator tab to the desktop, preserving its contents. A new grant is required to reclaim."}, withPeer(resolve, (*labServer).release))
 	return server
 }
 
