@@ -1,4 +1,4 @@
-// Package live provides manual desktop terminals only. It has no MCP registry.
+// Package live provides SSH and Telnet transports for desktop terminals.
 package live
 
 import (
@@ -24,16 +24,17 @@ import (
 )
 
 type Options struct {
-	Host        string `json:"host"`
-	Port        int    `json:"port"`
-	Protocol    string `json:"protocol"`
-	Encoding    string `json:"encoding"`
-	Enter       string `json:"enter"`
-	Username    string `json:"username"`
-	Password    string `json:"password"`
-	Fingerprint string `json:"fingerprint"`
-	KeyPath     string `json:"keyPath"`
-	KeyPassword string `json:"keyPassword"`
+	Host          string `json:"host"`
+	Port          int    `json:"port"`
+	Protocol      string `json:"protocol"`
+	Encoding      string `json:"encoding"`
+	Enter         string `json:"enter"`
+	Username      string `json:"username"`
+	Password      string `json:"password"`
+	Fingerprint   string `json:"fingerprint"`
+	KeyPath       string `json:"keyPath"`
+	KeyPassword   string `json:"keyPassword"`
+	NoDefaultKeys bool   `json:"-"`
 }
 type Terminal struct {
 	conn     net.Conn
@@ -109,7 +110,7 @@ func (o Options) validate() error {
 			return errors.New("Telnet does not accept SSH credentials")
 		}
 	case "ssh":
-		if o.Username == "" || (o.Password == "" && o.KeyPath == "" && !hasDefaultKey()) || (o.Fingerprint != "" && (!strings.HasPrefix(o.Fingerprint, "SHA256:") || len(o.Fingerprint) != 50)) {
+		if o.Username == "" || (o.Password == "" && o.KeyPath == "" && (o.NoDefaultKeys || !hasDefaultKey())) || (o.Fingerprint != "" && (!strings.HasPrefix(o.Fingerprint, "SHA256:") || len(o.Fingerprint) != 50)) {
 			return errors.New("请填写 SSH 用户名、密码或私钥，并检查已保存的主机指纹")
 		}
 	default:
@@ -166,7 +167,7 @@ func (t *Terminal) startSSH(addr string, o Options) error {
 		auth = append(auth, ssh.Password(o.Password))
 	}
 	keyPaths := []string{o.KeyPath}
-	if o.KeyPath == "" {
+	if o.KeyPath == "" && !o.NoDefaultKeys {
 		keyPaths = defaultKeyPaths()
 	}
 	var keyErr error
@@ -323,6 +324,13 @@ type Delta struct {
 	Revision  int    `json:"revision"`
 	Truncated bool   `json:"truncated"`
 	Offline   bool   `json:"offline"`
+}
+
+// Position reads the output cursor without copying scrollback.
+func (t *Terminal) Position() (int, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.revision, t.closed
 }
 
 func (t *Terminal) Exchange(input string, since int) (Delta, error) {

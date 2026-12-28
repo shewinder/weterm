@@ -15,6 +15,19 @@ export interface AgentAccess {
   urls: string[];
 }
 
+/**
+ * Supplied by the desktop only. MCP callers cannot select a credential ID
+ * or key file, and the index never contains decrypted passwords.
+ */
+export interface AgentSSHProfile {
+  id: string;
+  host: string;
+  port: number;
+  username: string;
+  fingerprint: string;
+  keyPath: string;
+}
+
 export interface Config {
   ip: string;
   port: number;
@@ -73,6 +86,9 @@ export interface Status {
 }
 
 export interface Tab {
+  host: string;
+  protocol: string;
+  port: number;
   peer: string;
   offered: boolean;
   paused: boolean;
@@ -120,9 +136,15 @@ export const WeTermBridge = {
   resetAgentToken: bind<[], void>("WeTermBridge.ResetAgentToken", () => []),
   resizeManual: bind<[string, number, number], void>("WeTermBridge.ResizeManual", (id: string, cols: number, rows: number) => [id, cols, rows]),
   saveCredential: bind<[string, string], void>("WeTermBridge.SaveCredential", (id: string, password: string) => [id, password]),
+  setAgentSSHProfiles: bind<[AgentSSHProfile[]], void>("WeTermBridge.SetAgentSSHProfiles", (profiles: AgentSSHProfile[]) => [profiles]),
   setRemoteAccess: bind<[boolean], void>("WeTermBridge.SetRemoteAccess", (remote: boolean) => [remote]),
   /** Drives the operator controls only inside the isolated --smoke instance. */
   smokeClaim: bind<[string], void>("WeTermBridge.SmokeClaim", (id: string) => [id]),
+  /**
+   * The hidden test drives the same HTTP listener and manual tab renderer as
+   * the desktop. The target and the only accepted input are fixed here.
+   */
+  smokeDevice: bind<[string], void>("WeTermBridge.SmokeDevice", (mode: string) => [mode]),
   smokeMode: bind<[], boolean>("WeTermBridge.SmokeMode", () => []),
   /** Capture only the isolated test window, never a user's workspace. */
   smokePreview: bind<[string], void>("WeTermBridge.SmokePreview", (page: string) => [page]),

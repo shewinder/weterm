@@ -9,18 +9,16 @@ import (
 	"net"
 	"net/http"
 	"strconv"
-
 	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"weterm.local/weterm/internal/ftp"
-	"weterm.local/weterm/internal/sim"
 )
 
-// A session owns one simulator identity, not one per HTTP request. Never
+// A session owns one agent identity, not one per HTTP request. Never
 // create a peer for discovery, an invalid request or a failed handshake.
-func withLab[I, O any](resolve func(*mcp.ServerSession) *labServer, call func(*labServer, context.Context, *mcp.CallToolRequest, I) (*mcp.CallToolResult, O, error)) func(context.Context, *mcp.CallToolRequest, I) (*mcp.CallToolResult, O, error) {
+func withPeer[P, I, O any](resolve func(*mcp.ServerSession) *P, call func(*P, context.Context, *mcp.CallToolRequest, I) (*mcp.CallToolResult, O, error)) func(context.Context, *mcp.CallToolRequest, I) (*mcp.CallToolResult, O, error) {
 	return func(ctx context.Context, req *mcp.CallToolRequest, in I) (*mcp.CallToolResult, O, error) {
 		var ss *mcp.ServerSession
 		if req != nil {
@@ -35,10 +33,10 @@ func withLab[I, O any](resolve func(*mcp.ServerSession) *labServer, call func(*l
 	}
 }
 
-func newLabHTTP(m *sim.Manager, changed func(), output func(string)) (http.Handler, func()) {
+func newDeviceHTTP(n *networkTabs, changed func()) (http.Handler, func()) {
 	var mu sync.Mutex
-	peers := make(map[*mcp.ServerSession]*labServer)
-	attach := func(ss *mcp.ServerSession) *labServer {
+	peers := make(map[*mcp.ServerSession]*deviceAgent)
+	attach := func(ss *mcp.ServerSession) *deviceAgent {
 		if ss == nil || ss.ID() == "" {
 			return nil
 		}
@@ -51,7 +49,7 @@ func newLabHTTP(m *sim.Manager, changed func(), output func(string)) (http.Handl
 			mu.Unlock()
 			return p
 		}
-		p := &labServer{m.NewClient(), changed, output}
+		p := n.attach(changed)
 		peers[ss] = p
 		mu.Unlock()
 		go func() {
@@ -61,14 +59,14 @@ func newLabHTTP(m *sim.Manager, changed func(), output func(string)) (http.Handl
 			delete(peers, ss)
 			mu.Unlock()
 			if current != nil {
-				current.client.Detach()
+				current.detach()
 				changed()
 			}
 		}()
 		changed()
 		return p
 	}
-	srv := labTools(&mcp.ServerOptions{
+	srv := deviceTools(&mcp.ServerOptions{
 		// Tab ownership requires a stateful protocol revision.
 		SupportedProtocolVersions: []string{"2025-11-25", "2025-06-18", "2025-03-26"},
 		InitializedHandler:        func(_ context.Context, r *mcp.InitializedRequest) { attach(r.Session) },
@@ -80,7 +78,7 @@ func newLabHTTP(m *sim.Manager, changed func(), output func(string)) (http.Handl
 		peers = nil
 		mu.Unlock()
 		for ss, p := range old {
-			p.client.Detach()
+			p.detach()
 			go ss.Close()
 		}
 	}
@@ -192,7 +190,7 @@ func (b *WeTermBridge) listenMCPLocked(remote bool, token string) error {
 	if err != nil {
 		return fmt.Errorf("MCP 监听失败：%w", err)
 	}
-	handler, detach := newLabHTTP(&b.sessions, b.mcpTabsChanged, b.mcpOutput)
+	handler, detach := newDeviceHTTP(&b.network, b.mcpTabsChanged)
 	srv := &http.Server{Handler: agentHandler(handler, remote, token), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 32 << 10}
 	s := &mcpService{srv, l, detach, remote, token}
 	b.mcp = s

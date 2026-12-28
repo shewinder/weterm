@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,7 +34,6 @@ type WeTermBridge struct {
 	mcp            *mcpService
 
 	mcpTabsChanged func()
-	mcpOutput      func(string)
 	done           chan string
 }
 
@@ -41,15 +41,23 @@ func (b *WeTermBridge) SaveCredential(id, password string) error { return saveCr
 func (b *WeTermBridge) LoadCredential(id string) (string, error) { return loadCredential(id) }
 func (b *WeTermBridge) DeleteCredential(id string) error         { return deleteCredential(id) }
 
-func (b *WeTermBridge) Peers() []string                   { return b.sessions.Peers() }
-func (b *WeTermBridge) Control(id, op, peer string) error { return b.sessions.Control(id, op, peer) }
-func (b *WeTermBridge) ListSessions() []string            { return b.sessions.List() }
-func (b *WeTermBridge) Tabs() []sim.Tab                   { return b.desktopTabs() }
+func (b *WeTermBridge) Peers() []string { return append(b.network.peers(), b.sessions.Peers()...) }
+func (b *WeTermBridge) Control(id, op, peer string) error {
+	if strings.HasPrefix(id, "net-") {
+		return b.network.control(id, op, peer)
+	}
+	return b.sessions.Control(id, op, peer)
+}
+func (b *WeTermBridge) ListSessions() []string { return b.sessions.List() }
+func (b *WeTermBridge) Tabs() []sim.Tab        { return b.desktopTabs() }
 
 func (b *WeTermBridge) CreateSession() string        { return b.sessions.Create() }
 func (b *WeTermBridge) CloseSession(id string) error { return b.closeDesktop(id) }
 
 func (b *WeTermBridge) Publish(id string, v sim.Screen) (int, error) {
+	if strings.HasPrefix(id, "net-") {
+		return b.network.publish(id, v)
+	}
 	return b.sessions.Publish(id, v)
 }
 
@@ -96,14 +104,12 @@ func main() {
 			BackgroundColor: "#101419", Hidden: b.smoke || pipeTest,
 		})
 		b.mcpTabsChanged = func() { _ = tabsChanged.Emit(win, true) }
-		b.mcpOutput = func(id string) { _ = outputReady.Emit(win, id) }
+		if !pipeTest {
+			b.network.notify = func(id string) { _ = outputReady.Emit(win, id) }
+			b.network.loopbackOnly = b.smoke
+		}
 		if err := b.restoreMCP(); err != nil {
 			log.Printf("MCP HTTP unavailable: %v", err)
-		}
-		if !pipeTest && !b.smoke {
-			b.network.mu.Lock()
-			b.network.notify = func(id string) { _ = outputReady.Emit(win, id) }
-			b.network.mu.Unlock()
 		}
 
 		if pipeTest {

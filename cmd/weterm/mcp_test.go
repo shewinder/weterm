@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,8 +12,8 @@ import (
 )
 
 func TestMCPStreamableHTTP(t *testing.T) {
-	var manager sim.Manager
-	handler := mcpHTTPHandler(&manager, func() {}, func(string) {})
+	handler, detach := newDeviceHTTP(&networkTabs{}, func() {})
+	defer detach()
 	server := httptest.NewServer(handler)
 	defer server.Close()
 	client := mcp.NewClient(&mcp.Implementation{Name: "http-test", Version: "1"}, nil)
@@ -22,8 +23,17 @@ func TestMCPStreamableHTTP(t *testing.T) {
 	}
 	defer session.Close()
 	tools, err := session.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 6 {
-		t.Fatalf("HTTP tools/list: tools=%v err=%v", tools, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tool := range tools.Tools {
+		names = append(names, tool.Name)
+	}
+	slices.Sort(names)
+	want := []string{"close", "interact", "list_sessions", "open", "release_session"}
+	if !slices.Equal(names, want) {
+		t.Fatalf("HTTP tools/list: got %v, want %v", names, want)
 	}
 	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_sessions", Arguments: map[string]any{}})
 	if err != nil || result.IsError {
@@ -70,8 +80,8 @@ func TestMCPValidateBeforeWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text, key := "progress\r", "Enter"
-	valid := []action{{Text: &text}}
+	text, key := "progress", "Enter"
+	valid := []action{{Text: &text}, {Key: &key}}
 	for _, in := range []interactArgs{
 		{Actions: valid, Since: &bad},
 		{Actions: valid, WaitMS: &bad},

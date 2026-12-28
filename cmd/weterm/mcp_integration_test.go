@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -21,6 +22,12 @@ import (
 // Run the packaged desktop and two separate stdio bridges on a private test
 // pipe. Never connect to an interactive WeTerm instance during this test.
 func TestDesktopMCP(t *testing.T) {
+	bridge := filepath.Join(t.TempDir(), "weterm-mcp.exe")
+	build := exec.CommandContext(t.Context(), filepath.Join(runtime.GOROOT(), "bin", "go.exe"), "build", "-o", bridge, "../weterm-mcp")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build test bridge: %v\n%s", err, output)
+	}
+
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	dir, err := os.Getwd()
@@ -47,7 +54,7 @@ func TestDesktopMCP(t *testing.T) {
 	}
 	connect := func() *mcp.ClientSession {
 		t.Helper()
-		cmd := exec.CommandContext(ctx, filepath.Join(dir, "..", "..", "dist", "weterm-mcp.exe"), "--test-pid", strconv.Itoa(pid))
+		cmd := exec.CommandContext(ctx, bridge, "--test-pid", strconv.Itoa(pid))
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 		cmd.Stderr = os.Stderr
 		client := mcp.NewClient(&mcp.Implementation{Name: "weterm-integration", Version: "1"}, nil)
@@ -118,7 +125,7 @@ func TestDesktopMCP(t *testing.T) {
 		call(a, "close", args{"session_id": id}, true)
 	}
 	send := func(id, cmd string, since int) args {
-		return args{"session_id": id, "since": since, "actions": []args{{"text": cmd}, {"key": "Enter"}}}
+		return args{"session_id": id, "since": since, "actions": []args{{"line": cmd}}}
 	}
 	out := call(a, "interact", send(first.ID, "echo 你好", first.Revision), false)
 	if out.Pending || !strings.Contains(out.Screen, "\n你好\n") || strings.Count(out.Output, "你好") != 2 || out.Revision <= first.Revision {

@@ -61,7 +61,7 @@ export function AgentPanel({ ready, peers, create, onReady }: { ready: boolean; 
     finally { setBusy(false) }
   }
   return <>
-    <div className="agent-info"><i className={`led ${ready ? '' : 'offline'}`}/>{ready ? 'Streamable HTTP · 仅模拟会话' : 'MCP 服务不可用'}</div>
+    <div className="agent-info"><i className={`led ${ready ? '' : 'offline'}`}/>{ready ? 'Streamable HTTP · SSH / Telnet' : 'MCP 服务不可用'}</div>
     <div className="agent-access">
       <label>远程接入<input type="checkbox" disabled={busy || !access} checked={!!access?.remote} onChange={e => void switchMode(e.target.checked)}/></label>
       {!ready && <button className="secondary" disabled={busy} onClick={() => void switchMode(false)}>重试本机监听</button>}
@@ -81,7 +81,8 @@ export function AgentPanel({ ready, peers, create, onReady }: { ready: boolean; 
       {error && <div role="alert">{error}</div>}
     </div>
     <div className="peer-list">{peers.length ? peers.join('　·　') : '暂无已连接客户端'}</div>
-    <button className="secondary new-simulation" onClick={create}><FlaskConical/>新建模拟会话</button>
+    <p>Agent 可直接新建 SSH / Telnet 连接。已有标签需要你委托后才能接管。</p>
+    <button className="secondary new-simulation" onClick={create}><FlaskConical/>本地模拟器</button>
   </>
 }
 

@@ -188,6 +188,8 @@ footer .lucide { height:14px; width:14px; }
 .term-search small { min-width:38px; text-align:center; white-space:nowrap; }
 .control, nav { display:flex; align-items:center; gap:8px; padding:6px 12px; background:var(--panel); border-bottom:1px solid var(--line); font-size:12px; }
 .control strong { color:var(--accent); }
+.control[role=group] { flex-wrap:wrap; }
+.control [data-action=offer]:enabled { color:var(--accent); border-color:#338977; }
 .control button,nav button,.control select { border:1px solid #354658; background:#212a33; padding:3px 9px; height:27px; }
 .control select, .control [data-action=pause], .control [data-action=resume] { margin-left:auto; }
 .control [data-action=recall] { color:#ffd29a; border-color:#8c6440; }

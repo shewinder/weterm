@@ -1,4 +1,4 @@
-import type { Options } from './adapter'
+import type { AgentSSHProfile, Options } from './adapter'
 
 export type Profile = Omit<Options, 'password'> & {
   id: string
@@ -37,6 +37,11 @@ export const endpoint = (p: Profile) => `${p.host.includes(':') ? `[${p.host}]` 
 export const label = (p: Profile) => p.name || p.host
 export const matches = (p: Profile, q: string) =>
   `${p.name} ${endpoint(p)} ${p.group} ${p.protocol}`.toLowerCase().includes(q.trim().toLowerCase())
+
+export function savedSSHProfiles(saved: Profile[]): AgentSSHProfile[] {
+  return saved.filter(p => p.protocol === 'ssh' && p.id && p.host && p.username)
+    .map(({id, host, port, username, fingerprint, keyPath}) => ({id, host, port, username, fingerprint, keyPath}))
+}
 
 export function addRecent(recent: Profile[], source: Profile) {
   const next = profile({ ...source, favorite: false, fingerprint: '' })

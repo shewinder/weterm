@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"weterm.local/weterm/internal/sim"
@@ -23,16 +24,18 @@ type openArgs struct {
 	WaitMS *int `json:"wait_ms,omitempty" jsonschema:"Maximum first-screen wait in ms (default 1000)."`
 }
 type action struct {
-	Text *string `json:"text,omitempty"`
-	Key  *string `json:"key,omitempty"`
+	Line *string `json:"line,omitempty" jsonschema:"Printable text followed by one Enter. An empty string sends Enter alone."`
+	Text *string `json:"text,omitempty" jsonschema:"Printable text without an implicit Enter."`
+	Key  *string `json:"key,omitempty" jsonschema:"Enter, Space, Tab, Backspace, Escape, Ctrl+C, Up, Down, Right or Left."`
 }
 type interactArgs struct {
 	ID      string   `json:"session_id"`
-	Actions []action `json:"actions" jsonschema:"Ordered text or key objects. Empty array observes only."`
+	Actions []action `json:"actions,omitempty" jsonschema:"Ordered sequence. Each object must have exactly one of line, text or key. Only line appends Enter. No wait between actions. Omit or use [] to observe only."`
 	Since   *int     `json:"since,omitempty" jsonschema:"Previous revision. Omit to start at the current output position."`
 	WaitMS  *int     `json:"wait_ms,omitempty" jsonschema:"Observation deadline in ms (default 1000)."`
 	QuietMS *int     `json:"quiet_ms,omitempty" jsonschema:"Return after this much silence in ms (default 120). Zero waits the full window."`
 }
+
 type closeArgs struct {
 	ID string `json:"session_id"`
 }
@@ -61,24 +64,41 @@ func duration(n *int, fallback int) (time.Duration, error) {
 	return time.Duration(fallback) * time.Millisecond, nil
 }
 
-func payload(actions []action) (string, error) {
-	keys := map[string]string{"Enter": "\r", "Backspace": "\x7f", "Space": " ", "Ctrl+C": "\x03"}
+var terminalKeys = map[string]string{
+	"Enter": "\r", "Space": " ", "Tab": "\t", "Backspace": "\x7f", "Escape": "\x1b", "Ctrl+C": "\x03",
+	"Up": "\x1b[A", "Down": "\x1b[B", "Right": "\x1b[C", "Left": "\x1b[D",
+}
+
+// Encode the whole batch before claiming a tab or writing any bytes.
+func (in interactArgs) payload() (string, error) {
 	var buf strings.Builder
-	for _, a := range actions {
-		if (a.Text == nil) == (a.Key == nil) {
-			return "", errors.New("provide exactly one of text or key per action")
-		}
-		if a.Text != nil {
-			buf.WriteString(*a.Text)
-		} else {
-			key, ok := keys[*a.Key]
+	for i, a := range in.Actions {
+		var text string
+		switch {
+		case a.Line != nil && a.Text == nil && a.Key == nil:
+			text = *a.Line
+		case a.Text != nil && a.Line == nil && a.Key == nil:
+			text = *a.Text
+		case a.Key != nil && a.Line == nil && a.Text == nil:
+			key, ok := terminalKeys[*a.Key]
 			if !ok {
-				return "", fmt.Errorf("unsupported simulator key: %s", *a.Key)
+				return "", fmt.Errorf("actions[%d]: unsupported key %q", i, *a.Key)
 			}
 			buf.WriteString(key)
+		default:
+			return "", fmt.Errorf("actions[%d]: provide exactly one of line, text or key", i)
 		}
-		if buf.Len() > 8192 {
-			return "", errors.New("simulator input exceeds 8192 bytes")
+		for _, r := range text {
+			if !unicode.IsPrint(r) {
+				return "", fmt.Errorf("actions[%d]: use key for control characters", i)
+			}
+		}
+		buf.WriteString(text)
+		if a.Line != nil {
+			buf.WriteString(terminalKeys["Enter"])
+		}
+		if buf.Len() > 4096 {
+			return "", errors.New("input exceeds 4096 bytes")
 		}
 	}
 	return buf.String(), nil
@@ -112,7 +132,7 @@ func (s *labServer) interact(ctx context.Context, _ *mcp.CallToolRequest, in int
 	if err != nil {
 		return nil, result{}, err
 	}
-	input, err := payload(in.Actions)
+	input, err := in.payload()
 	if err != nil {
 		return nil, result{}, err
 	}
@@ -205,12 +225,12 @@ func (s *labServer) server() *mcp.Server {
 
 func labTools(opts *mcp.ServerOptions, resolve func(*mcp.ServerSession) *labServer) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "weterm", Version: "0.6.0"}, opts)
-	mcp.AddTool(server, &mcp.Tool{Name: "open", Description: "Create a new in-memory WeTerm simulator tab. No network or shell. No host or credentials."}, withLab(resolve, (*labServer).open))
-	mcp.AddTool(server, &mcp.Tool{Name: "interact", Description: "Only use simulated tabs you opened or explicitly claimed. Commands: help, echo, status, progress, clear. Text has no implicit Enter. Keys: Enter, Space, Backspace, Ctrl+C. Continue observing with actions=[] and since=revision. Quiet or timeout does not mean completion. If screen_pending, screen is empty; do not resend input."}, withLab(resolve, (*labServer).interact))
-	mcp.AddTool(server, &mcp.Tool{Name: "close", Description: "Close and discard one simulator tab opened by this client."}, withLab(resolve, (*labServer).close))
-	mcp.AddTool(server, &mcp.Tool{Name: "list_sessions", Description: "Show this client's Agent label and only its own and explicitly offered simulator tabs. Tell the user the label before requesting a loan."}, withLab(resolve, (*labServer).list))
-	mcp.AddTool(server, &mcp.Tool{Name: "claim_session", Description: "Accept a simulator tab offered to this specific connection. Use interact with actions=[] and since=0 to observe the retained context."}, withLab(resolve, (*labServer).claim))
-	mcp.AddTool(server, &mcp.Tool{Name: "release_session", Description: "Return a controlled simulator tab to the desktop, preserving its contents. A new grant is required to reclaim."}, withLab(resolve, (*labServer).release))
+	mcp.AddTool(server, &mcp.Tool{Name: "open", Description: "Create a new in-memory WeTerm simulator tab. No network or shell. No host or credentials."}, withPeer(resolve, (*labServer).open))
+	mcp.AddTool(server, &mcp.Tool{Name: "interact", Description: "Only use simulated tabs you opened or explicitly claimed. Commands: help, echo, status, progress, clear. Mix line (text plus Enter), text and key objects in actions. Continue observing with actions=[] and since=revision. Quiet or timeout does not mean completion. If screen_pending, screen is empty; do not resend input."}, withPeer(resolve, (*labServer).interact))
+	mcp.AddTool(server, &mcp.Tool{Name: "close", Description: "Close and discard one simulator tab opened by this client."}, withPeer(resolve, (*labServer).close))
+	mcp.AddTool(server, &mcp.Tool{Name: "list_sessions", Description: "Show this client's Agent label and only its own and explicitly offered simulator tabs. Tell the user the label before requesting a loan."}, withPeer(resolve, (*labServer).list))
+	mcp.AddTool(server, &mcp.Tool{Name: "claim_session", Description: "Accept a simulator tab offered to this specific connection. Use interact with actions=[] and since=0 to observe the retained context."}, withPeer(resolve, (*labServer).claim))
+	mcp.AddTool(server, &mcp.Tool{Name: "release_session", Description: "Return a controlled simulator tab to the desktop, preserving its contents. A new grant is required to reclaim."}, withPeer(resolve, (*labServer).release))
 	return server
 }
 

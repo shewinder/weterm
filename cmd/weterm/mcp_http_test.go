@@ -7,13 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
-	"weterm.local/weterm/internal/sim"
 )
 
-func mcpHTTPHandler(m *sim.Manager, c func(), o func(string)) http.Handler {
-	h, _ := newLabHTTP(m, c, o)
-	return h
-}
 func TestAgentAuth(t *testing.T) {
 	if agentAddress(true, false) != "0.0.0.0:8765" || agentAddress(false, false) != "127.0.0.1:8765" || agentAddress(true, true) != "127.0.0.1:0" {
 		t.Fatal("bind address")
@@ -49,7 +44,7 @@ func (a agentTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 func TestAgentModes(t *testing.T) {
 	dir := t.TempDir()
-	b := &WeTermBridge{mcpSettingsDir: dir, testWindow: true, mcpTabsChanged: func() {}, mcpOutput: func(string) {}}
+	b := &WeTermBridge{mcpSettingsDir: dir, testWindow: true, mcpTabsChanged: func() {}}
 	defer b.stopMCP()
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
@@ -107,7 +102,7 @@ func TestAgentModes(t *testing.T) {
 		t.Fatal("switching modes changed the token")
 	}
 	b.stopMCP()
-	next := &WeTermBridge{testWindow: true, mcpSettingsDir: dir, mcpTabsChanged: func() {}, mcpOutput: func(string) {}}
+	next := &WeTermBridge{testWindow: true, mcpSettingsDir: dir, mcpTabsChanged: func() {}}
 	defer next.stopMCP()
 	if err := next.restoreMCP(); err != nil {
 		t.Fatal(err)

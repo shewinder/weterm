@@ -1,6 +1,6 @@
 # WeTerm · 桌面工作区（P8）
 
-Windows x64、WebView2。双击 `dist/WeTerm.exe` 运行，不需要安装开发工具。默认进入「开始」页，可直接填写地址连接 Telnet/SSH。右上角「FTP 服务」用于临时文件交换，MCP 只开放模拟会话。FTP 默认关闭，终端不执行本机命令。
+Windows x64、WebView2。双击 `dist/WeTerm.exe` 运行，不需要安装开发工具。默认进入「开始」页，可直接填写地址连接 Telnet/SSH。右上角「FTP 服务」用于临时文件交换，MCP 支持 Agent 直接建立 SSH / Telnet 连接，也能接管桌面委托的已有标签。FTP 默认关闭，终端不执行本机命令。
 
 ## 使用工作区
 
@@ -9,21 +9,23 @@ Windows x64、WebView2。双击 `dist/WeTerm.exe` 运行，不需要安装开发
 - 连接页「更多设置」可填会话名称和分组。点「保存会话」即可保存，不要求先连接。点击左侧记录可载入配置；悬停显示收藏、编辑、删除。删除不会中断在线会话。
 - `Ctrl+B` 切换侧栏，`Ctrl+Tab` / `Ctrl+Shift+Tab` 切换标签；终端内 `Ctrl+F` 查找，`Enter` / `Shift+Enter` 切换匹配，`Esc` 关闭。`Ctrl` 加 `+` / `-` 调整字号，`Ctrl+0` 重置。以上快捷键由应用处理。
 - 手动保存的会话、最近 20 个连接和字号等设置保存在本机。最近记录不包含 SSH 主机指纹或密码；已保存的 SSH 用户名会用于快速连接。密码可单独选择记住。最近记录和保存的配置分别管理。列表单击载入，双击连接。
-- 点击「MCP → 新建模拟会话」进入实验环境。左下角「设置 → 开发模式」临时显示 IPC 诊断信息。自动化测试不读写用户的会话库。
+- 点击「MCP → 本地模拟器」进入实验环境。左下角「设置 → 开发模式」临时显示 IPC 诊断信息。自动化测试不读写用户的会话库。
 
 ## 构建与验证
 
 从源码构建需要 Go 1.27.3+、Node 22.12+、npm。脚本优先使用 .tools/go/bin 下的本地 Go。首次安装依赖需要联网，不需要 Bun。在本目录运行：
 
 ```powershell
-.\dev.ps1 -BuildOnly  # 生成 TypeScript 绑定、构建前端、Go 测试、生成 dist/WeTerm.exe、dist/weterm-mcp.exe 和 dist/weterm-demo.exe
+.\dev.ps1 -BuildOnly  # 生成 TypeScript 绑定、构建前端、运行 Go 测试并生成 dist/WeTerm.exe
 .\dev.ps1 -Smoke      # 另以隐藏窗口检查 WebView2、终端缓冲区和双客户端 MCP 链路
 .\dev.ps1             # 构建并运行
 ```
 
-手测：从「MCP → 新建模拟会话」打开终端；输入 echo 你好，退格修改再回车；status 检查颜色；progress 观察同一行更新，Ctrl+C 中断；clear 清屏。调整窗口大小，检查裁切、滚动、中文输入法及选中复制。
+构建只发布 `dist/WeTerm.exe`。新版编译成功后，脚本会结束从该路径运行的旧实例并覆盖文件，当前连接会断开。其他目录的同名程序不受影响。
 
-internal/sim 负责模拟回显与历史；cmd/weterm 绑定 Go 服务并推送更新通知；cmd/weterm/frontend/TerminalPane.tsx 按会话串行获取增量并交给 xterm.js。revision 以 Unicode 码点计数，每个会话保留最近 65536 个码点。cmd/weterm/frontend/adapter.ts 由 MyGo 生成。internal/live 与 internal/ftp 分别实现人工连接和独立文件服务。
+手测：从「MCP → 本地模拟器」打开终端；输入 echo 你好，退格修改再回车；status 检查颜色；progress 观察同一行更新，Ctrl+C 中断；clear 清屏。调整窗口大小，检查裁切、滚动、中文输入法及选中复制。
+
+internal/sim 负责模拟回显与历史；cmd/weterm 绑定 Go 服务并推送更新通知；cmd/weterm/frontend/TerminalPane.tsx 按会话串行获取增量并交给 xterm.js。revision 以 Unicode 码点计数，每个会话保留最近 65536 个码点。cmd/weterm/frontend/adapter.ts 由 MyGo 生成。internal/live 与 internal/ftp 分别实现设备连接和独立文件服务。
 
 ## 阶段 02：终端快照
 
@@ -33,13 +35,13 @@ xterm.js 是唯一的屏幕解释器。写入回调后读取 active buffer 的 b
 
 ## 阶段 03：多标签会话
 
-1. 在「MCP」中新建模拟会话，在 `lab-01` 运行 `progress`，立即再次通过「MCP」新建模拟会话，在 `lab-02` 输入 `echo 你好`。
+1. 从「MCP → 本地模拟器」打开模拟会话，在 `lab-01` 运行 `progress`，立即再次打开本地模拟器，在 `lab-02` 输入 `echo 你好`。
 2. `lab-01` 收到新输出时出现小圆点。切回看 `Progress 100%` 和 `Done`，再切回 `lab-02`，确认回显和输入行保留。
 3. 点 `×` 关闭一个会话。关闭当前标签会切到右邻（没有则左邻），关闭最后一个标签后可新建。关闭会丢弃该模拟会话；退出应用后不保留任何会话。
 
 Go 按创建顺序分配不复用的会话 ID，输入、后台事件、回显和屏幕快照均按 ID 路由。每个标签保留一个 xterm.js 实例，切换时隐藏而不是销毁，所以后台也可以更新快照。`-Smoke` 驱动实际标签按钮并读取 Go 侧已确认的屏幕，检查后台输出隔离、未读标记和关闭重建。
 
-## 阶段 04：从外部 MCP 客户端观察模拟终端
+## MCP · 桌面会话接入
 
 先启动 `dist/WeTerm.exe`，点击右上角「MCP」确认服务已就绪。同一 Windows 用户只运行一个正常实例。WeTerm 内置 MCP Streamable HTTP 服务，默认只监听本机回环地址 `http://127.0.0.1:8765/mcp`。Agent 配置直接使用 URL：
 
@@ -51,14 +53,36 @@ Go 按创建顺序分配不复用的会话 ID，输入、后台事件、回显�
 }
 ```
 
-可让 Agent 执行：「使用 weterm-lab 新建模拟会话，运行 status，再运行 progress，持续读取到 Done 并保留标签。」操作示例：
+升级后请重新连接 Agent 并刷新工具列表。HTTP 服务 `0.10.0` 将 `line` 移入 `actions`，不再接受顶层 `line`。`open` 直接建连，不公开会话库、未共享连接、FTP 或保存的凭据。旧的本地模拟器和命名管道仅用于回归测试。一个进程只能占用一个监听端口。
 
-1. `open` 参数 `{}`。仅创建本地模拟标签，不接收地址或密码。点击 `◆ mcp-XX` 观察。
-2. `interact` 参数 `{"session_id":"mcp-02","actions":[{"text":"status"},{"key":"Enter"}],"since":109}`。替换为上一次返回的 `session_id`、`revision`。文本不自动回车。支持 Enter、Space、Backspace、Ctrl+C。输入限制 8192 字节。
-3. 慢输出用 `{"session_id":"mcp-02","actions":[],"since":123,"wait_ms":2500,"quiet_ms":0}` 续读，**不要重发原输入**。`wait_ms` 默认 1000，`quiet_ms` 默认 120，范围 0–30000。`quiet`、`timeout` 都不表示命令完成。`screen_pending=true` 表示 WebView 尚未确认本次 revision，`screen` 暂空；用本次返回的 `revision` 继续观察。`truncated=true` 表示部分历史已被淘汰。
-4. `close` 参数 `{"session_id":"mcp-02"}` 会删除标签。想保留现场则不要调用 close，断开 MCP 客户端即可，原标签解除只读并转交人工。本连接只能操作自己创建或经桌面明确委托并接管的标签。桌面端始终可以点 × 关闭。
+### 使用已有终端
 
-自动集成测试使用独立隐藏实例，不会连入工作中的窗口。本原型不会改动外部 Agent 配置。MCP 只能操作模拟会话，不能访问人工网络连接、FTP 文件或临时凭据。
+1. **连接设备 → 点击「完全托管」**。登录完成后即可在 SSH / Telnet 标签上操作，不需要先启动 Agent。
+2. 默认「任意客户端」：可访问 MCP 的客户端都能看到等待接管的标签，先接管者独占。也可以先选择已连接的客户端编号（如 `HTTP-01`），只委托给它一次。**托管会共享当前整个终端画面及之后的设备输出**，历史增量从委托时开始。请先检查画面，不要在共享状态下输入凭据。等待接管时人工输入也锁定，取消委托后即可手动输入。
+3. Agent 调用 `list_sessions` 找到 `offered: true` 的标签，用它的 `id` 直接调用 `interact`。首次有效交互（包括只读）自动独占接管，列出会话不会接管。请保留同一个 MCP 会话。
+4. `interact` 参数 `{"session_id":"net-01","actions":[],"wait_ms":0}` 读取实时画面。`screen_pending=true` 表示渲染尚未追上输出，稍后只读续查。后续传 `since` 为上一轮 `revision`，可读取期间新输出；`truncated` 表示游标早于委托或超出保留范围。滚动查看历史不会改变共享画面。
+5. 接管后 `interact` 直接发送输入。`wait_ms` 默认 1000，`quiet_ms` 默认 120，范围 0–30000；观察时间从整组输入发送后计算。输出停顿和超时均不表示命令已完成。不要重发不确定的输入。
+6. 「暂停」停止 Agent 读写，「恢复」不会重放输入。「收回控制」恢复人工输入。`release_session` 或 HTTP 会话结束后，默认委托重新等待接管，暂停状态也保留；指定客户端的委托则恢复人工操作。设备断开、关闭标签或主动收回都会结束托管。网络中断未发送 DELETE 时，要等服务判定会话结束才会重新开放，也可手动收回。已经发出的输入不能撤销。
+
+### 单行命令和组合输入
+
+调用 `interact` 时，`{"session_id":"net-01","actions":[{"line":"status"}]}` 等价于 `{"session_id":"net-01","actions":[{"text":"status"},{"key":"Enter"}]}`。`line` 只接受单行可打印文本，末尾自动按一次 Enter，遵循标签的回车设置。`{"line":""}` 表示只按回车；只读请省略 `actions` 或传空数组。
+
+`actions` 中每项只能填 `line`、`text`、`key` 之一。例如 `{"session_id":"net-01","actions":[{"line":"status"},{"line":"help"},{"text":"dis"},{"key":"Tab"}]}`。整组先校验再按顺序发送，只有 `line` 自动加回车，动作之间不等待设备响应。需要根据中间输出决定下一步时，拆成多次 `interact`。
+
+`text` 只接受可打印字符；`key` 支持 `Enter`、`Space`、`Tab`、`Backspace`、`Escape`、`Ctrl+C`、`Up`、`Down`、`Right`、`Left`。每次输入上限为 4096 字节（按键展开后、设备编码及回车转换前）。
+
+### Agent 直接连接设备
+
+WeTerm 运行时，Agent 可直接调用 `open`，不用你先建标签或点击委托。每次调用都会建立新的连接。`host` 和 `protocol` 必填；`port` 可省略。
+
+- SSH（默认 22）：`{"protocol":"ssh","host":"192.0.2.10"}` 自动匹配主机、端口相同且有用户名的已保存 SSH 会话，不需要逐个授权。多个账号时传 `username`，仍有重名时不自动选择。登录使用该会话记住的密码或私钥；未指定私钥文件时按桌面规则尝试默认私钥。最近连接不参与匹配，删除保存的会话不关闭已建立的连接。
+- 也可以显式传 `username` 和 `password`，此时只使用本次密码。所有能访问 MCP 的客户端都可以使用匹配的已保存会话登录，包括本机客户端和通过令牌鉴权的远程客户端。MCP 不提供密码、私钥或配置列表的读取接口，也不接受本地私钥路径。工具参数可能被 Agent 记录，远程使用时应通过加密通道。
+- Telnet（默认 23）：`{"protocol":"telnet","host":"192.0.2.10"}`。连接后返回设备的初始画面，不猜测厂商登录提示。
+
+成功后桌面出现真实标签，发起方独占完全托管。`open` 返回 `session_id`、`new_output`、`screen`、`revision` 等，格式同 `interact`。`wait_ms` 控制建连成功后等待首屏的时间（默认 1000 ms）；画面尚未同步时用 `interact` 续读，不要重发 `open`。
+
+`close` 断开并移除当前客户端自行建立且仍在控制的标签（`can_close: true`）。`release_session`、MCP 会话结束或桌面收回则保留连接，转为人工操作。桌面已有的委托标签只能释放，不能由 Agent 关闭。
 
 ### 远程 Agent
 
@@ -75,27 +99,17 @@ Go 按创建顺序分配不复用的会话 ID，输入、后台事件、回显�
 }
 ```
 
-切换监听会断开现有 MCP 会话。关闭后恢复仅本机访问。首次开启生成令牌，之后开关和重启均复用该令牌；Windows DPAPI 加密的令牌与开关保存在 `%APPDATA%\WeTerm\mcp.json`。仅在手动「重置令牌」后需要更新 Agent 配置。令牌只用于鉴权，HTTP 不加密；只在受保护的网络或 VPN 内使用，防火墙仅允许指定 Agent 的源地址。程序不会自动放行端口。仅支持模拟会话，真实终端和 FTP 不开放。
+切换监听会断开现有 MCP 会话。关闭后恢复仅本机访问。首次开启生成令牌，之后开关和重启均复用该令牌；Windows DPAPI 加密的令牌与开关保存在 `%APPDATA%\WeTerm\mcp.json`。仅在手动「重置令牌」后需要更新 Agent 配置。令牌只用于鉴权，HTTP 不加密；只在受保护的网络或 VPN 内使用，防火墙仅允许指定 Agent 的源地址。程序不会自动放行端口。授权的远程客户端也可以从本机直接建连，已有标签仍需桌面委托。不要把 HTTP 端口直接暴露到公网。
 
-## 阶段 05：单次委托（仅内存模拟）
+### 测试
 
-1. 让外部客户端调用 list_sessions，说出返回的 client（如 Agent-02）。编号只标识当前管道连接，不是身份认证。不要在模拟器中输入秘密。
-2. 在手动创建的模拟标签选择对应编号，点击「委托当前会话」。这是对该标签保留的历史、屏幕和后续输入输出的一次授权。未接管时可取消。其他客户端不会看到此标签。
-3. 同一客户端再次 list_sessions，取 offered=true 的 id，用 claim_session 传入 session_id。随后用 interact 的 actions=[]、since=0 读取上下文，按需运行 status 或 progress。
-4. 「暂停」拒绝后续 Agent 读写，不撤销已提交的输入；「恢复」不重放输入。「收回控制」立即恢复人工。release_session 或断开连接也会清除授权，保留历史。客户端不能 close 借用的标签。再次委托必须重新选择客户端。
-
-### 不修改 Agent 配置的演示
-
-1. 先启动 `dist/WeTerm.exe`，在「MCP」中新建模拟会话并执行 `echo hello`，确保停在空提示符。
-2. 在同一目录另开 PowerShell 运行 `./dist/weterm-demo.exe`。这是使用正式 stdio 桥接的固定脚本，不包含大模型。记下控制台显示的 Agent 编号。
-3. 在当前标签选择该编号，点「委托当前会话」，观察 status 和 progress。可尝试暂停、恢复或收回。若正好在一次调用期间暂停，演示收到拒绝会停止而不重试。正常结束或关闭演示进程后可继续人工输入。每次演示重新授权，只委托一个标签。等待上限五分钟。
-4. 自动测试：`./dev.ps1 -Smoke`。包含 Go/SDK 双客户端授权隔离、WebView2 操作按钮、独立隐藏实例和两条 stdio 管道。这些自动测试不会访问公司设备。
+`./dev.ps1 -Smoke` 验证 WebView2 界面、本机回环终端与 MCP HTTP 的完全托管和屏幕回传，以及独立命名管道的双客户端模拟测试。`go test -run TestLiveHTTP ./cmd/weterm` 使用本机临时 Telnet 和 SSH 服务验证组合输入，不访问公司设备。模拟测试在临时目录构建 `weterm-mcp.exe`，测试结束后自动清理。正式 HTTP 接入只需要 `WeTerm.exe`。
 
 ## P6 · 手动连接（Windows）
 
 技术栈：MyGo + Go + React + TypeScript + xterm.js。在「开始」页输入获准使用的主机和端口，选择 UTF-8 / GBK，及 CRLF / CR / LF。Telnet 默认为 23、CRLF；SSH 默认为 22、CR。Telnet 只用于可信隔离管理网络，登录信息明文传输。SSH 支持密码和本地私钥登录，首次自动记录主机密钥，后续连接自动校验；可按需保存密码。暂不支持跳板机或交互式二次认证。远端断开后保留当前回显，点 × 释放。窗口退出不恢复连接。
 
-真实连接由 `internal/live` 包管理，与 MCP 模拟会话分开，不能委托给 Agent；标签栏加号打开新连接表单。内存中可能暂存回显，MCP 不可访问人工连接。回环测试使用 127.0.0.1 随机端口，不连接外部设备。
+真实连接由 `internal/live` 包管理，与 `internal/sim` 分开，默认仅人工使用；标签栏加号打开新连接表单。回环测试使用 127.0.0.1 随机端口，不连接外部设备。
 
 ## P7 · 临时 FTP 文件交换
 

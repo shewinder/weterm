@@ -71,7 +71,7 @@ export default function TerminalPane({ id, active, managed, offered, paused, ter
       try {
         const frame = await bridge.exchange(id, input, since)
         if (disposed) return
-        if (frame.offline && !term.options.disableStdin) { markOffline(id); setOffline(true);setStatus('已断开');term.options.disableStdin=true }
+        if (frame.offline) { markOffline(id); setOffline(true);setStatus('已断开');term.options.disableStdin=true }
         if (frame.truncated) { term.reset(); log('History truncated') }
         if (frame.new_output) {
           await new Promise<void>(done => term.write(frame.new_output, done))
@@ -85,7 +85,7 @@ export default function TerminalPane({ id, active, managed, offered, paused, ter
           const resizeRemote = live && layoutChanged && !frame.offline
           layoutChanged = false
           if (resizeRemote) await bridge.resizeManual(id,term.cols,term.rows)
-          const ack = live ? since : await bridge.publish(id, captureScreen(term, since))
+          const ack = await bridge.publish(id, captureScreen(term, since))
           if (disposed) return
           if (ack !== since) throw new Error(`Unexpected screen revision: ${ack}`)
           setStatus(frame.offline ? '已断开' : live ? '已连接' : 'Go IPC online')
@@ -97,6 +97,10 @@ export default function TerminalPane({ id, active, managed, offered, paused, ter
           // The desktop and MCP may cross during a handoff. Drop rejected
           // keystrokes, never replay them or poison the read-only output loop.
           if (live && String(e).includes('GBK')) { setWarning(String(e)); return }
+          if (live && String(e).includes('session closed')) {
+            // A resize/output callback may finish between closing and unmount.
+            if (!(await bridge.tabs()).some(tab => tab.id === id)) return
+          }
           if (String(e).includes('session controlled by MCP')) {
             pending = ''; dirty = true; log('控制权已切换，未发送输入'); return
           }
@@ -210,7 +214,7 @@ export default function TerminalPane({ id, active, managed, offered, paused, ter
       <button title="关闭查找 (Esc)" onClick={closeFind}><X/></button>
     </div>}
     {warning && <div role="alert">{warning}<button onClick={() => setWarning('')}>关闭</button></div>}
-    <nav>{live ? <small>{offline ? '连接已断开 · 保留最后回显' : '人工连接 · 不向 MCP 开放'}</small> :
+    <nav>{live ? <small>{offline ? '已断开' : paused ? '已暂停' : offered ? '等待接管' : managed ? '完全托管' : '人工操作'}</small> :
       managed || offered ? <small>{offered ? '等待指定客户端接管 · 可取消委托' : paused ? '已暂停 Agent · 已开始的模拟输出仍可继续' : 'MCP 模拟会话 · 只读观察中'}</small> :
       ['help', 'status', 'progress', 'clear'].map(cmd => <button key={cmd} onClick={() => command(cmd)}>{cmd}</button>)}
       <span>{grid}</span>

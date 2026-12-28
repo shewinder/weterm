@@ -1,6 +1,6 @@
 import type { Terminal } from '@xterm/xterm'
 import { WeTermBridge as bridge, type Screen } from './adapter'
-import { addRecent, defaults, loadLibrary, parseTarget, profile, serialize } from './profiles'
+import { addRecent, defaults, loadLibrary, parseTarget, profile, savedSSHProfiles, serialize } from './profiles'
 
 function check(ok: boolean, label: string) {
   if (!ok) throw new Error(label)
@@ -45,6 +45,7 @@ async function workspaceSmoke() {
   click('.protocol button:last-child')
   await wait('SSH fields', () => document.querySelector<HTMLInputElement>('[name=port]')?.value === '22')
   input('[name=host]', 'edge.example.test')
+  input('[name=username]', 'fixture')
   input('[name=password]', 'smoke-not-a-real-password')
   click('.advanced')
   await wait('profile settings', () => !!document.querySelector('[name=group]'))
@@ -64,6 +65,7 @@ async function workspaceSmoke() {
   await wait('favorites panel', () => document.querySelector('h2')?.textContent === '我的收藏')
   click('.row-main')
   await wait('restore profile', () => document.querySelector<HTMLInputElement>('[name=host]')?.value === 'edge.example.test')
+  check(document.querySelector<HTMLInputElement>('[name=username]')?.value === 'fixture', 'Missing saved SSH username')
   check(document.querySelector<HTMLInputElement>('[name=password]')?.value === '', 'Restored a password')
   click('[aria-label="会话管理"]')
   click('.add')
@@ -72,8 +74,11 @@ async function workspaceSmoke() {
   check(!parseTarget('host:65536') && !parseTarget('user:pass@host'), 'Invalid target')
   const secret = { ...profile({ id:'fixture', host:'test.local' }), password:'never-store-me' }
   const historyEntry = profile({ protocol:'ssh', host:'nas.test', username:'private-user', fingerprint:'private-fingerprint' })
-  const encoded = serialize({saved:[secret],recent:addRecent([],historyEntry),prefs:defaults})
+  const ssh = profile({id:'ssh-fixture', protocol:'ssh', host:'edge.example.test', username:'fixture'})
+  const encoded = serialize({saved:[secret,ssh],recent:addRecent([],historyEntry),prefs:defaults})
   const restored = loadLibrary(encoded)
+  const profiles = savedSSHProfiles(restored.saved)
+  check(profiles.length === 1 && profiles[0].id === ssh.id && !('password' in profiles[0]) && !('keyPassword' in profiles[0]), 'Saved SSH profile index')
   check(!encoded.includes('never-store-me') && restored.saved[0].host === 'test.local', 'Profile persistence')
   check(restored.recent[0]?.host === 'nas.test' && restored.recent[0]?.username === 'private-user' && !restored.recent[0]?.fingerprint, 'Recent connections persist without host fingerprints')
   click('.finder-button')
@@ -202,4 +207,33 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   await wait('delete confirmation', () => !!document.querySelector('dialog[open] .danger'))
   click('dialog .danger')
   await wait('profile deleted without closing terminal', () => !document.querySelector('.entry') && active('lab-04'))
+
+  const operator = async (targeted: boolean) => {
+    await wait('loopback tab', () => !!document.querySelector('[data-tab="net-fixture"]'))
+    click('[data-tab="net-fixture"]')
+    if (targeted) {
+      await wait('real transport recipient', () => !!document.querySelector('.control select option[value^="HTTP-"]'))
+      const peer = document.querySelector<HTMLSelectElement>('.control select')!
+      peer.selectedIndex = 1
+      peer.dispatchEvent(new Event('change', {bubbles:true}))
+    }
+    await wait('offer live tab', () => enabled('offer'))
+    click(action('offer'))
+    await wait('automatic input mode', () => document.querySelector('[data-pane="net-fixture"] nav small')?.textContent === '完全托管')
+    check(terminals.get('net-fixture')?.options.disableStdin === true, 'Manual input not held during full control')
+  }
+  for (const targeted of [true, false]) {
+    await Promise.all([bridge.smokeDevice(targeted ? 'targeted' : 'pre-offer'), operator(targeted)])
+    if (!targeted) {
+      await wait('automatic offer restored', () => enabled('recall') && document.querySelector('.control [aria-live]')?.textContent === '完全托管 · 等待接管')
+      click(action('recall'))
+    }
+    await wait('device released', () => terminals.get('net-fixture')?.options.disableStdin === false)
+    click('[data-close="net-fixture"]')
+    await wait('device cleanup', () => !terminals.has('net-fixture'))
+  }
+  const opened = bridge.smokeDevice('open')
+  await wait('agent tab with device address', () => document.querySelector('[data-tab^="net-"] span')?.textContent === '127.0.0.1')
+  await opened
+  await wait('agent closed tab', () => !document.querySelector('[data-tab^="net-"]'))
 }

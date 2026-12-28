@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param([switch]$BuildOnly,[switch]$Smoke)
 $ErrorActionPreference = 'Stop'
 function CheckExit { if ($LASTEXITCODE -ne 0) { throw "Command failed: $LASTEXITCODE" } }
@@ -8,6 +9,7 @@ try {
     $frontend = Join-Path $PSScriptRoot 'cmd/weterm/frontend'
     $out = Join-Path $PSScriptRoot 'dist'
     New-Item -ItemType Directory -Force $out | Out-Null
+    $exe = [IO.Path]::GetFullPath((Join-Path $out 'WeTerm.exe'))
     if (!(Test-Path (Join-Path $frontend 'dist/index.html'))) {
         New-Item -ItemType Directory -Force (Join-Path $frontend 'dist') | Out-Null
         Copy-Item (Join-Path $frontend 'index.html') (Join-Path $frontend 'dist/index.html')
@@ -26,16 +28,26 @@ try {
     } finally { Pop-Location }
     & $go test ./...
     CheckExit
-    & $go build -o (Join-Path $out 'weterm-mcp.exe') ./cmd/weterm-mcp
-    CheckExit
-    & $go build -o (Join-Path $out 'weterm-demo.exe') ./cmd/weterm-demo
-    CheckExit
-    & $go build -ldflags '-H=windowsgui' -o (Join-Path $out 'WeTerm.exe') ./cmd/weterm
-    CheckExit
+    # Keep the running desktop intact until the new binary is ready.
+    $staged = Join-Path $out ([IO.Path]::GetRandomFileName())
+    try {
+        & $go build -ldflags '-H=windowsgui' -o $staged ./cmd/weterm
+        CheckExit
+        foreach ($app in (Get-Process -Name WeTerm -ErrorAction SilentlyContinue)) {
+            if ($app.Path -and [IO.Path]::GetFullPath($app.Path) -eq $exe) {
+                Write-Host "Stopping $exe (PID $($app.Id))"
+                Stop-Process -InputObject $app -Force
+                if (!$app.WaitForExit(10000)) { throw "Timed out stopping $exe" }
+            }
+        }
+        Move-Item -LiteralPath $staged -Destination $exe -Force
+    } finally {
+        if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged }
+    }
     if ($Smoke) {
         & $go run ./cmd/weterm --smoke
         CheckExit
         & $go test -tags=mcpintegration -count=1 -run '^TestDesktopMCP$' -v ./cmd/weterm
         CheckExit
-    } elseif (!$BuildOnly) { & (Join-Path $out 'WeTerm.exe') }
+    } elseif (!$BuildOnly) { & $exe }
 } finally { Pop-Location }

@@ -12,7 +12,7 @@ import { FtpPanel } from './FtpPanel'
 import { Connect } from './Connect'
 import { Sidebar, tabName, type Side, type TabMeta } from './Sidebar'
 import { AgentPanel, Dialog, Finder, Settings, shortcuts, type Tool } from './Tools'
-import { addRecent, defaults, endpoint, label, loadLibrary, profile, serialize, storageKey, type Library, type Profile } from './profiles'
+import { addRecent, defaults, endpoint, label, loadLibrary, profile, savedSSHProfiles, serialize, storageKey, type Library, type Profile } from './profiles'
 
 const TerminalPane = lazy(() => import('./TerminalPane'))
 const rail = [ ['sessions','会话管理',Monitor], ['favorites','我的收藏',Star], ['history','最近连接',History] ] as const
@@ -47,7 +47,9 @@ function App() {
   const ids = tabs.map(tab => tab.id)
   const active = selected === 'home' ? '' : ids.includes(selected) ? selected : ids[0] ?? ''
   const current = tabs.find(t => t.id === active)
-  const peer = peers.includes(target) ? target : ''
+  const isDevice = active.startsWith('net-')
+  const recipients = peers.filter(p => p.startsWith('HTTP-') === isDevice)
+  const peer = recipients.includes(target) ? target : ''
   const { saved, recent, prefs } = library
 
   const refresh = useCallback(async () => {
@@ -58,6 +60,14 @@ function App() {
     setPeers(clients)
     setTarget(old => clients.includes(old) ? old : '')
     const live = new Set(next.map(tab => tab.id))
+    setMeta(old => {
+      const updated: Record<string, TabMeta> = {}
+      for (const {id,host,protocol,port} of next) {
+        if (old[id]) updated[id] = old[id]
+        if (host && !updated[id]?.profile) updated[id] = {...updated[id], profile:profile({host,protocol,port})}
+      }
+      return updated
+    })
     setUnread(old => new Set([...old].filter(id => live.has(id))))
   }, [])
 
@@ -85,6 +95,11 @@ function App() {
     void init().catch(e => { setError(String(e)); void bridge.report(String(e)) })
     return off
   }, [refresh, terminals])
+
+  useEffect(() => {
+    if (!ready) return
+    void bridge.setAgentSSHProfiles(savedSSHProfiles(saved)).catch(e => setError(String(e)))
+  }, [ready, saved])
 
   useEffect(() => {
     activeTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -173,8 +188,9 @@ function App() {
     if (!current || busy) return
     setBusy(true); setError('')
     try {
-      await bridge.control(current.id, op, op === 'offer' ? peer : current.peer)
-      if (op === 'offer') setTarget('')
+      const offering = op === 'offer'
+      await bridge.control(current.id, op, offering ? peer : current.peer)
+      if (offering) setTarget('')
       await refresh()
       terminals.get(current.id)?.focus()
     } catch (e) { setError(String(e)) }
@@ -234,7 +250,7 @@ function App() {
         <button className="ftp-toggle" aria-expanded={ftpOpen} data-running={ftpRunning} onClick={() => setFtpOpen(!ftpOpen)}>
           <FolderSync/>{ftpRunning ? 'FTP 运行中' : 'FTP 服务'}{ftpRunning && <i className="led"/>}
         </button>
-        <button className="mcp-tool" title="MCP 客户端 · 仅模拟会话" onClick={() => setTool('mcp')}>
+        <button className="mcp-tool" title="MCP 客户端" onClick={() => setTool('mcp')}>
           <Bot/>MCP<i className={`led ${mcpReady ? '' : 'offline'}`}/>{peers.length || ''}
         </button>
       </div>
@@ -262,19 +278,20 @@ function App() {
         <button className="add" title="新建连接 (Ctrl+N)" aria-label="新建连接" disabled={busy || connecting} onClick={() => pick()}><Plus/></button>
         <button className="collapse" title="切换侧栏 (Ctrl+B)" aria-label="切换侧栏" onClick={() => togglePanel(panel)}><PanelLeft/></button>
       </div>
-      {current && !current.id.startsWith('net-') && <div className="control" role="group" aria-label="模拟会话控制">
-        <strong>模拟会话</strong>
-        {current.peer ? <>
-          <span aria-live="polite">{current.peer} · {current.offered ? '等待接管' : current.paused ? '已暂停' : '正在控制'}</span>
-          {current.managed && <button disabled={busy} data-action={current.paused ? 'resume' : 'pause'}
+      {current && !meta[active]?.offline && (isDevice || current.peer || recipients.length > 0) &&
+        <div className="control" role="group" aria-label="会话控制">
+        <strong>{isDevice ? 'MCP' : '模拟会话'}</strong>
+        {current.offered || current.managed ? <>
+          <span aria-live="polite">{current.peer && current.peer + ' · '}{isDevice && '完全托管 · '}{current.paused ? '已暂停' : current.offered ? '等待接管' : '正在控制'}</span>
+          {(current.managed || current.paused) && <button disabled={busy} data-action={current.paused ? 'resume' : 'pause'}
             onClick={() => control(current.paused ? 'resume' : 'pause')}>{current.paused ? '恢复' : '暂停'}</button>}
           <button disabled={busy} data-action="recall" onClick={() => control('recall')}>{current.offered ? '取消委托' : '收回控制'}</button>
         </> : <>
-          <select aria-label="选择客户端" value={peer} disabled={busy || !peers.length} onChange={e => setTarget(e.target.value)}>
-            <option value="">{peers.length ? '选择客户端' : '暂无客户端'}</option>
-            {peers.map(name => <option key={name} value={name}>{name}</option>)}
-          </select>
-          <button disabled={busy || !peer} data-action="offer" title="共享本标签全部保留历史及后续输出，并允许选定客户端输入" onClick={() => control('offer')}>委托当前会话</button>
+          {(!isDevice || recipients.length > 0) && <select aria-label="选择客户端" value={peer} disabled={busy || !recipients.length} onChange={e => setTarget(e.target.value)}>
+            <option value="">{isDevice ? '任意客户端' : '选择客户端'}</option>
+            {recipients.map(name => <option key={name} value={name}>{name}</option>)}
+          </select>}
+          <button disabled={busy || (!isDevice && !peer)} data-action="offer" title={isDevice ? '共享当前屏幕和后续输出，允许接管的客户端直接输入' : '委托模拟会话'} onClick={() => control('offer')}>{isDevice ? '完全托管' : '委托当前会话'}</button>
         </>}
       </div>}
       {error && <div role="alert"><CircleAlert/>{error}<button title="关闭提示" onClick={() => setError('')}><X/></button></div>}

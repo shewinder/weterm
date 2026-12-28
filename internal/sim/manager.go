@@ -30,6 +30,9 @@ func (m *Manager) create(prefix string, owner *Client) string {
 }
 
 type Tab struct {
+	Host     string `json:"host"`
+	Protocol string `json:"protocol"`
+	Port     int    `json:"port"`
 	Peer     string `json:"peer"`
 	Offered  bool   `json:"offered"`
 	Paused   bool   `json:"paused"`

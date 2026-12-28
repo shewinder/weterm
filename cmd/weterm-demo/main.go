@@ -114,7 +114,7 @@ func run() error {
 		var v struct {
 			Revision int `json:"revision"`
 		}
-		err := call("interact", args{"session_id": id, "since": since, "actions": []args{{"text": line}, {"key": "Enter"}}, "quiet_ms": 40}, &v)
+		err := call("interact", args{"session_id": id, "since": since, "actions": []args{{"line": line}}, "quiet_ms": 40}, &v)
 		if err != nil {
 			return err
 		}
