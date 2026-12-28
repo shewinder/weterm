@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import { ArrowDown, ArrowUp, Search, X } from 'lucide-react'
 import { captureScreen } from './screen'
+import { TerminalSurface } from './TerminalSurface'
 import { events, WeTermBridge as bridge } from './adapter'
 
 type Props = {
@@ -15,12 +16,13 @@ type Props = {
   terminals: Map<string, Terminal>
   font: number
   debug: boolean
+  rightClickMenu: boolean
   markOffline: (id: string) => void
   markUnread: (id: string) => void
 }
 
 // Keep the xterm instance, output cursor and pending input alive when hidden.
-export default function TerminalPane({ id, active, managed, offered, paused, terminals, markUnread, markOffline, font, debug }: Props) {
+export default function TerminalPane({ id, active, managed, offered, paused, terminals, markUnread, markOffline, font, debug, rightClickMenu }: Props) {
   const live = id.startsWith('net-')
   const [offline,setOffline] = useState(false)
   const [warning, setWarning] = useState('')
@@ -165,7 +167,9 @@ export default function TerminalPane({ id, active, managed, offered, paused, ter
   useEffect(() => {
     if (!active) return
     function handle(e: KeyboardEvent) {
-      if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'f' && !document.querySelector('dialog[open]')) {
+      if (e.isComposing || e.altKey || e.metaKey || !e.ctrlKey || e.key.toLowerCase() !== 'f') return
+      if (!e.shiftKey && e.target instanceof Node && panel.current?.contains(e.target)) return
+      if (!document.querySelector('dialog[open]')) {
         e.preventDefault()
         e.stopPropagation()
         setFinding(true)
@@ -198,7 +202,10 @@ export default function TerminalPane({ id, active, managed, offered, paused, ter
     term?.input(cmd + '\r')
   }
   return <div className="pane" data-pane={id} inert={!active}>
-    <div className="surface"><div className="terminal" ref={panel}/></div>
+    <TerminalSurface terminal={() => terminals.get(id)} active={active} locked={managed || offered || paused || offline}
+      rightClickMenu={rightClickMenu} warn={setWarning}>
+      <div className="terminal" ref={panel}/>
+    </TerminalSurface>
     {finding && <div className="term-search" role="search">
       <Search/>
       <input ref={findField} value={query} aria-label="查找终端输出" placeholder="查找终端输出"
@@ -218,7 +225,7 @@ export default function TerminalPane({ id, active, managed, offered, paused, ter
       managed || offered ? <small>{offered ? '等待指定客户端接管 · 可取消委托' : paused ? '已暂停 Agent · 已开始的模拟输出仍可继续' : 'MCP 模拟会话 · 只读观察中'}</small> :
       ['help', 'status', 'progress', 'clear'].map(cmd => <button key={cmd} onClick={() => command(cmd)}>{cmd}</button>)}
       <span>{grid}</span>
-      <button className="find-output" title="查找终端输出 (Ctrl+F)" onClick={() => { setFinding(true); findField.current?.select() }}><Search/>查找</button>
+      <button className="find-output" title="查找终端输出 (Ctrl+Shift+F)" onClick={() => { setFinding(true); findField.current?.select() }}><Search/>查找</button>
     </nav>
     {debug && <article><small>IPC 活动 · {id}　{status}　revision {rev}</small>{logLines.map((e, i) => <div key={i}>{e}</div>)}</article>}
   </div>

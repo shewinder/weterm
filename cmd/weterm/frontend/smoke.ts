@@ -105,7 +105,7 @@ async function workspaceSmoke() {
   check(!currentProfile({...secret,host:'other.local'},restored.saved).id, 'Credential followed a changed host')
   check(!currentProfile({...secret,protocol:'ssh'},restored.saved).id, 'Credential followed a changed protocol')
   check(restored.recent[0]?.host === 'nas.test' && restored.recent[0]?.username === 'private-user' && !restored.recent[0]?.fingerprint, 'Recent connections persist without host fingerprints')
-  click('.finder-button')
+  document.querySelector('[name=host]')!.dispatchEvent(new KeyboardEvent('keydown', {key:'k', ctrlKey:true, bubbles:true}))
   await wait('finder', () => !!document.querySelector('dialog[open] .finder input'))
   input('.finder input','ssh://edge.example.test:3022')
   await wait('SSH quick target', () => document.querySelector('.finder button')?.textContent?.includes('3022') === true)
@@ -167,6 +167,89 @@ async function screen(id: string, label: string, condition: (v: Screen) => boole
   })
 }
 
+function ctrl(term: Terminal, key: string, shiftKey = false, repeat = false) {
+  const event = new KeyboardEvent('keydown', {key, ctrlKey:true, shiftKey, repeat, bubbles:true, cancelable:true})
+  Object.defineProperty(event, 'keyCode', {value:key.toUpperCase().charCodeAt(0)})
+  term.textarea!.dispatchEvent(event)
+}
+
+// Exercise the actual xterm keyboard and paste paths without reading or
+// replacing anything on the user's Windows clipboard.
+async function shortcutSmoke(term: Terminal) {
+  const {readClipboardText, copyTerminalText} = bridge
+  let clipboard = ''
+  Object.assign(bridge, {
+    readClipboardText: async () => clipboard,
+    copyTerminalText: async (text: string) => { clipboard = text }
+  })
+  const sent: string[] = []
+  const listener = term.onData(s => sent.push(s))
+  const right = (shiftKey = false) => {
+    const target = term.element!.querySelector('.xterm-screen')!
+    for (const type of ['mousedown','mouseup','contextmenu']) {
+      target.dispatchEvent(new MouseEvent(type, {button:2, bubbles:true, cancelable:true, shiftKey}))
+    }
+  }
+  try {
+    term.focus()
+    for (const key of ['k','b','n','f']) ctrl(term,key)
+    check(sent.join('') === '\x0b\x02\x0e\x06', 'Device control letters intercepted')
+    ctrl(term,'k',true)
+    await wait('shifted connection search', () => !!document.querySelector('dialog[open] .finder input'))
+    click('dialog h3 button')
+    await wait('terminal focus after search', () => document.activeElement === term.textarea)
+    sent.length = 0
+    for (const copy of [() => right(), () => ctrl(term,'c',true), () => ctrl(term,'c')]) {
+      clipboard = ''
+      term.select(0,0,6)
+      const expected = term.getSelection()
+      check(!!expected, 'No test selection')
+      copy()
+      await wait('terminal copy', () => clipboard === expected && !term.hasSelection())
+    }
+    ctrl(term,'c',false,true)
+    ctrl(term,'c',true)
+    check(!sent.length, 'Copy sent data')
+    ctrl(term,'c')
+    check(sent.join('') === '\x03', 'Missing terminal interrupt')
+    sent.length = 0
+    clipboard = 'echo '
+    right()
+    await wait('right click paste', () => sent.join('') === 'echo ')
+    clipboard = 'one'
+    ctrl(term,'v')
+    await wait('Ctrl+V paste', () => sent.join('') === 'echo one')
+    clipboard = '\r\necho two\n'
+    ctrl(term,'v',true)
+    await wait('multiline confirmation', () => !!document.querySelector('dialog[open] .paste-preview'))
+    check(sent.join('') === 'echo one', 'Paste leaked before confirmation')
+    click('.paste-actions .secondary')
+    await wait('paste cancellation', () => !document.querySelector('dialog[open]') && document.activeElement === term.textarea)
+    check(sent.join('') === 'echo one', 'Cancelled paste sent data')
+    const data = new DataTransfer()
+    data.setData('text/plain', clipboard)
+    term.textarea!.dispatchEvent(new ClipboardEvent('paste', {clipboardData:data, bubbles:true, cancelable:true}))
+    await wait('native paste confirmation', () => !!document.querySelector('.paste-actions .primary'))
+    click('.paste-actions .primary')
+    await wait('paste confirmed once', () => sent.join('') === 'echo one\recho two\r')
+    right(true)
+    await wait('terminal menu', () => !!document.querySelector('.term-menu[open]'))
+    click('.term-menu button:last-child')
+    await wait('select all from menu', () => term.hasSelection())
+    term.clearSelection()
+    clipboard = 'echo from-menu\n'
+    right(true)
+    await wait('menu paste available', () => !!document.querySelector('.term-menu[open] button:nth-child(2):enabled'))
+    click('.term-menu button:nth-child(2)')
+    await wait('trailing newline confirmation', () => !!document.querySelector('dialog[open] .paste-preview'))
+    click('.paste-actions .secondary')
+    await wait('menu paste cancelled', () => !document.querySelector('dialog[open]'))
+  } finally {
+    listener.dispose()
+    Object.assign(bridge, {readClipboardText,copyTerminalText})
+  }
+}
+
 // Drive xterm input and real tab buttons; assertions read Go's published copy.
 export async function runSmoke(terminals: Map<string, Terminal>) {
   await workspaceSmoke()
@@ -181,7 +264,8 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   await wait('collapse sidebar', () => !document.querySelector('.side-panel'))
   click('.collapse')
   await wait('restore sidebar', () => !!document.querySelector('.side-panel'))
-  first.textarea!.dispatchEvent(new KeyboardEvent('keydown', {key:'f', ctrlKey:true, bubbles:true}))
+  await shortcutSmoke(first)
+  ctrl(first,'f',true)
   await wait('terminal search', () => !!document.querySelector('.term-search input'))
   input('.term-search input','simulator')
   await wait('match in xterm buffer', () => first.getSelection() === 'simulator')
@@ -202,8 +286,25 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   choice.selectedIndex = 1
   choice.dispatchEvent(new Event('change', {bubbles:true}))
   await wait('offer enabled', () => enabled('offer'))
-  click(action('offer'))
-  await wait('offered', () => enabled('recall') && !!first.options.disableStdin)
+  const {readClipboardText} = bridge
+  let resolvePaste!: (value:string) => void
+  const delayed = new Promise<string>(resolve => { resolvePaste = resolve })
+  let reads = 0
+  const sent: string[] = []
+  const listener = first.onData(s => sent.push(s))
+  Object.assign(bridge, { readClipboardText: () => { ++reads; return delayed } })
+  try {
+    ctrl(first,'v')
+    click(action('offer'))
+    await wait('offered', () => enabled('recall') && !!first.options.disableStdin)
+    ctrl(first,'v')
+    resolvePaste('late input\n')
+    await delayed
+    check(reads === 1 && !sent.length && !document.querySelector('.paste-preview'), 'Paste crossed MCP handoff')
+  } finally {
+    Object.assign(bridge, { readClipboardText })
+    listener.dispose()
+  }
   await bridge.smokeClaim(a)
   // Trigger a desktop refresh using the same control path as the live event.
   await wait('client claimed', () => enabled('pause'))
@@ -233,8 +334,17 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   const after = await bridge.smokeScreen(b)
   check(active(b) && focused(b) && before.screen === after.screen && before.revision === after.revision, 'Background session interfered')
   check(!!document.querySelector('[data-tab="lab-01"] .dot'), 'Missing unread indicator')
-  click('[data-tab="lab-01"]')
-  await wait('restore first tab', () => active(a) && !document.querySelector('[data-tab="lab-01"] .dot'))
+  let finishRead!: (value:string) => void
+  const background = new Promise<string>(resolve => { finishRead = resolve })
+  Object.assign(bridge, {readClipboardText: () => background})
+  try {
+    ctrl(terminals.get(b)!,'v',true)
+    click('[data-tab="lab-01"]')
+    await wait('restore first tab', () => active(a) && !document.querySelector('[data-tab="lab-01"] .dot'))
+    finishRead('wrong tab')
+    await background
+    check((await bridge.smokeScreen(b)).revision === before.revision, 'Paste crossed a tab switch')
+  } finally { Object.assign(bridge, {readClipboardText}) }
   check(terminals.get(a) === first, 'Tab remounted on activation')
   click('[data-close="lab-02"]')
   await wait('close background', () => active(a) && !terminals.has(b))

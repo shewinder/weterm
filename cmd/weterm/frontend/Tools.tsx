@@ -1,17 +1,20 @@
 import { WeTermBridge as agentBridge, type AgentAccess } from './adapter'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, FlaskConical, Search, X } from 'lucide-react'
 import { endpoint, label, matches, parseTarget, type Preferences, type Profile } from './profiles'
 
 export type Tool = 'mcp' | 'settings' | 'shortcuts' | 'search' | 'delete'
 export const shortcuts = [
-  ['搜索或快速连接', 'Ctrl+K'], ['新建连接', 'Ctrl+N'], ['显示或隐藏侧栏', 'Ctrl+B'],
-  ['切换标签', 'Ctrl+Tab'], ['查找终端输出', 'Ctrl+F'], ['调整终端字号', 'Ctrl++ / Ctrl+−'], ['重置字号', 'Ctrl+0'],
+  ['搜索或快速连接', 'Ctrl+Shift+K'], ['新建连接', 'Ctrl+Shift+N'], ['显示或隐藏侧栏', 'Ctrl+Shift+B'],
+  ['切换标签', 'Ctrl+Tab'], ['查找终端输出', 'Ctrl+Shift+F'],
+  ['复制选区 / 无选区时中断', 'Ctrl+C'], ['仅复制选区', 'Ctrl+Shift+C'],
+  ['粘贴', 'Ctrl+V / Ctrl+Shift+V'], ['终端菜单', 'Shift+右键'],
+  ['调整终端字号', 'Ctrl++ / Ctrl+−'], ['重置字号', 'Ctrl+0'],
 ]
 
 export function Dialog({ title, close, children }: {title: string; close: () => void; children: ReactNode}) {
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current!
     dialog.showModal()
     dialog.querySelector<HTMLInputElement>('input[type=search]')?.focus()
@@ -25,6 +28,9 @@ export function Dialog({ title, close, children }: {title: string; close: () => 
 
 export function Settings({ prefs, update }: {prefs: Preferences; update: (p: Preferences) => void}) {
   return <div className="settings">
+    <label>终端右键<select value={prefs.rightClickMenu ? 'menu' : 'quick'} onChange={e => update({...prefs,rightClickMenu:e.target.value === 'menu'})}>
+      <option value="quick">有选区复制，否则粘贴</option><option value="menu">显示菜单</option>
+    </select></label>
     <label>终端字号<select aria-label="终端字号" value={prefs.font} onChange={e => update({...prefs,font:Number(e.target.value)})}>
       {Array.from({length:14},(_,i) => <option key={i} value={i+11}>{i+11} px</option>)}
     </select></label>

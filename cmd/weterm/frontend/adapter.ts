@@ -120,6 +120,7 @@ export const WeTermBridge = {
   connectManual: bind<[Options], string>("WeTermBridge.ConnectManual", (o: Options) => [o]),
   control: bind<[string, string, string], void>("WeTermBridge.Control", (id: string, op: string, peer: string) => [id, op, peer]),
   copyFTPPassword: bind<[], void>("WeTermBridge.CopyFTPPassword", () => []),
+  copyTerminalText: bind<[string], void>("WeTermBridge.CopyTerminalText", (text: string) => [text]),
   createSession: bind<[], string>("WeTermBridge.CreateSession", () => []),
   deleteCredential: bind<[string], void>("WeTermBridge.DeleteCredential", (id: string) => [id]),
   exchange: bind<[string, string, number], Delta>("WeTermBridge.Exchange", (id: string, input: string, since: number) => [id, input, since]),
@@ -136,6 +137,8 @@ export const WeTermBridge = {
   openFTPDirectory: bind<[], void>("WeTermBridge.OpenFTPDirectory", () => []),
   peers: bind<[], string[]>("WeTermBridge.Peers", () => []),
   publish: bind<[string, Screen], number>("WeTermBridge.Publish", (id: string, v: Screen) => [id, v]),
+  /** Desktop-only bridge. Terminal input still goes through xterm and Exchange. */
+  readClipboardText: bind<[], string>("WeTermBridge.ReadClipboardText", () => []),
   report: bind<[string], void>("WeTermBridge.Report", (result: string) => [result]),
   resetAgentToken: bind<[], void>("WeTermBridge.ResetAgentToken", () => []),
   resizeManual: bind<[string, number, number], void>("WeTermBridge.ResizeManual", (id: string, cols: number, rows: number) => [id, cols, rows]),

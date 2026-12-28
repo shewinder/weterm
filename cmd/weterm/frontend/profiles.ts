@@ -6,10 +6,10 @@ export type Profile = Omit<Options, 'password'> & {
   group: string
   favorite: boolean
 }
-export type Preferences = { font: number; debug: boolean }
+export type Preferences = { font: number; debug: boolean; rightClickMenu: boolean }
 export type Library = { saved: Profile[]; recent: Profile[]; prefs: Preferences }
 export const storageKey = 'weterm:workspace:v1'
-export const defaults: Preferences = { font: 15, debug: false }
+export const defaults: Preferences = { font: 15, debug: false, rightClickMenu: false }
 
 // Only explicitly named, non-secret fields can enter saved profiles or history.
 export function profile(raw: Partial<Profile> = {}): Profile {
@@ -57,8 +57,8 @@ export function addRecent(recent: Profile[], source: Profile) {
 }
 
 export function serialize(lib: Library) {
-  const { font } = lib.prefs
-  return JSON.stringify({ saved: lib.saved.map(profile), prefs: { font },
+  const { font, rightClickMenu } = lib.prefs
+  return JSON.stringify({ saved: lib.saved.map(profile), prefs: { font, rightClickMenu },
     recent: lib.recent.slice(0, 20).map(p => profile({ ...p, fingerprint: '' })) })
 }
 
@@ -68,6 +68,7 @@ export function loadLibrary(raw: string | null): Library {
   return {
     saved: (data.saved ?? []).map(profile).filter((p: Profile) => p.id && p.host),
     recent: (data.recent ?? []).slice(0, 20).map(profile).map((p: Profile) => profile({ ...p, fingerprint: '' })),
-    prefs: { ...defaults, font: Number.isInteger(font) && font >= 11 && font <= 24 ? font : defaults.font },
+    prefs: { ...defaults, rightClickMenu: data.prefs?.rightClickMenu === true,
+      font: Number.isInteger(font) && font >= 11 && font <= 24 ? font : defaults.font },
   }
 }

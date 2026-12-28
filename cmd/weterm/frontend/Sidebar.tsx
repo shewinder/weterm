@@ -50,7 +50,7 @@ export function Sidebar({ side, tabs, active, meta, unread, saved, recent, selec
     </div>
   }
   return <aside className="side-panel">
-    <h2>{titles[side]}<button onClick={() => pick()} title="新建连接 (Ctrl+N)" aria-label="新建连接"><Plus/></button></h2>
+    <h2>{titles[side]}<button onClick={() => pick()} title="新建连接 (Ctrl+Shift+N)" aria-label="新建连接"><Plus/></button></h2>
     <div className="filter"><Search/><input type="search" placeholder="搜索名称、地址或分组" aria-label="筛选会话" value={search} onChange={e => setSearch(e.target.value)}/>
       {search && <button aria-label="清空搜索" onClick={() => setSearch('')}><X/></button>}
     </div>

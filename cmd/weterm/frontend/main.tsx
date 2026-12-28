@@ -212,7 +212,9 @@ function App() {
 
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
-      if (!e.ctrlKey || e.altKey || e.isComposing || tool || !ready || connecting) return
+      if (!e.ctrlKey || e.altKey || e.metaKey || e.isComposing || tool || !ready || connecting || document.querySelector('dialog[open]')) return
+      // Unshifted control letters belong to the foreground device CLI.
+      if (!e.shiftKey && e.target instanceof Element && e.target.closest('.terminal') && /^[a-z]$/i.test(e.key)) return
       switch (e.key.toLowerCase()) {
         case 'k': setTool('search'); break
         case 'n': pick(); break
@@ -239,7 +241,7 @@ function App() {
     <header>
       <div className="brand"><span className="logo"><ChevronRight size={19}/><i/></span>WeTerm</div>
       <button className="finder-button" disabled={!ready || connecting} onClick={() => setTool('search')}>
-        <Search/>搜索会话或输入地址快速连接<kbd>Ctrl K</kbd>
+        <Search/>搜索会话或输入地址快速连接<kbd>{active ? 'Ctrl Shift K' : 'Ctrl K'}</kbd>
       </button>
       <div className="tools">
         <button className="ftp-toggle" aria-expanded={ftpOpen} data-running={ftpRunning} onClick={() => setFtpOpen(!ftpOpen)}>
@@ -270,8 +272,8 @@ function App() {
             <button className="close" aria-label={`关闭 ${id}`} disabled={busy} data-close={id} onClick={() => changeTabs(id)}><X/></button>
           </div>)}
         </div>
-        <button className="add" title="新建连接 (Ctrl+N)" aria-label="新建连接" disabled={busy || connecting} onClick={() => pick()}><Plus/></button>
-        <button className="collapse" title="切换侧栏 (Ctrl+B)" aria-label="切换侧栏" onClick={() => togglePanel(panel)}><PanelLeft/></button>
+        <button className="add" title="新建连接 (Ctrl+Shift+N)" aria-label="新建连接" disabled={busy || connecting} onClick={() => pick()}><Plus/></button>
+        <button className="collapse" title="切换侧栏 (Ctrl+Shift+B)" aria-label="切换侧栏" onClick={() => togglePanel(panel)}><PanelLeft/></button>
       </div>
       {current && !meta[active]?.offline && (isDevice || current.peer || recipients.length > 0) &&
         <div className="control" role="group" aria-label="会话控制">
@@ -295,7 +297,7 @@ function App() {
           groups={[...new Set(saved.map(p => p.group).filter(Boolean))]} pick={pick} quick={quick} connect={connect} save={saveForm}/>}
         <Suspense fallback={<small>正在加载终端…</small>}>
           {tabs.map(({id, managed, paused, offered}) => <TerminalPane paused={paused} offered={offered} key={id} id={id} active={id === active} managed={managed}
-            terminals={terminals} markUnread={markUnread} debug={prefs.debug} font={prefs.font} markOffline={markOffline}/>)}
+            terminals={terminals} markUnread={markUnread} debug={prefs.debug} font={prefs.font} rightClickMenu={prefs.rightClickMenu} markOffline={markOffline}/>)}
         </Suspense>
       </div>
     </section>
