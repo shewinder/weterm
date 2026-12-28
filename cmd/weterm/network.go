@@ -4,11 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 
 	"weterm.local/weterm/internal/live"
-	"weterm.local/weterm/internal/sim"
+	"weterm.local/weterm/internal/sessionview"
 )
 
 // Real transports stay in the desktop. Grants refer to specific live
@@ -29,7 +28,7 @@ type connection struct {
 	port               int
 	agentOpened        bool
 	t                  *live.Terminal
-	screen             sim.Screen
+	screen             sessionview.Screen
 	grant              *grant
 	writing            bool
 }
@@ -116,20 +115,17 @@ func (b *WeTermBridge) ResizeManual(id string, cols, rows int) error {
 	}
 	return errors.New("session closed")
 }
-func (b *WeTermBridge) desktopTabs() []sim.Tab {
-	tabs := b.sessions.Tabs()
+func (b *WeTermBridge) desktopTabs() []sessionview.Tab {
 	n := &b.network
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	tabs := make([]sessionview.Tab, 0, len(n.tabs))
 	for _, c := range n.tabs {
 		tabs = append(tabs, c.tab())
 	}
 	return tabs
 }
 func (b *WeTermBridge) closeDesktop(id string) error {
-	if !strings.HasPrefix(id, "net-") {
-		return b.sessions.Close(id)
-	}
 	n := &b.network
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -150,25 +146,21 @@ func (n *networkTabs) closeLocked(id string) error {
 	return errors.New("session closed")
 }
 func (b *WeTermBridge) Exchange(id, input string, since int) (live.Delta, error) {
-	if strings.HasPrefix(id, "net-") {
-		n := &b.network
-		n.mu.Lock()
-		c := n.find(id)
-		if c == nil {
-			n.mu.Unlock()
-			return live.Delta{}, errors.New("session closed")
-		}
-		if input != "" {
-			if c.grant != nil || c.writing {
-				n.mu.Unlock()
-				return live.Delta{}, errors.New("session controlled by MCP")
-			}
-			c.writing = true
-			defer func() { n.mu.Lock(); c.writing = false; n.mu.Unlock() }()
-		}
+	n := &b.network
+	n.mu.Lock()
+	c := n.find(id)
+	if c == nil {
 		n.mu.Unlock()
-		return c.t.Exchange(input, since)
+		return live.Delta{}, errors.New("session closed")
 	}
-	o, err := b.sessions.Exchange(id, input, since)
-	return live.Delta{Output: o.Output, Revision: o.Revision, Truncated: o.Truncated}, err
+	if input != "" {
+		if c.grant != nil || c.writing {
+			n.mu.Unlock()
+			return live.Delta{}, errors.New("session controlled by MCP")
+		}
+		c.writing = true
+		defer func() { n.mu.Lock(); c.writing = false; n.mu.Unlock() }()
+	}
+	n.mu.Unlock()
+	return c.t.Exchange(input, since)
 }

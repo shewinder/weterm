@@ -1,4 +1,4 @@
-# WeTerm · 桌面工作区（P8）
+﻿# WeTerm · 桌面工作区（P8）
 
 Windows x64、WebView2。双击 `dist/WeTerm.exe` 运行，不需要安装开发工具。默认进入「开始」页，可直接填写地址连接 Telnet/SSH。右上角「FTP 服务」用于临时文件交换，MCP 支持 Agent 直接建立 SSH / Telnet 连接，也能接管桌面委托的已有标签。FTP 默认关闭，终端不执行本机命令。
 
@@ -14,7 +14,7 @@ Windows x64、WebView2。双击 `dist/WeTerm.exe` 运行，不需要安装开发
 - Go 后端将会话、分组、最近 20 个连接、字号和右键偏好保存在 `%APPDATA%\WeTerm\workspace.json`。文件不存在时自动从旧 WebView 本地存储迁移，写入成功后才清除旧记录。若文件损坏，程序保留原文件，不用空库覆盖。
 - Telnet 和 SSH 都可保存用户名。勾选「记住密码」后，点击「保存会话」或直接「连接」即可保存；密码由 Windows DPAPI 加密，单独存放。取消勾选并保存，或删除会话可移除密码。最近记录不包含密码，只有仍与已保存会话的协议、地址、端口和用户名一致时，才会复用其密码。
 - Telnet 的用户名和密码都可留空。登录时识别 `Username:`、`User name:`、`Login:`、`Password:` 及常见中文提示，按当前编码和回车方式各填写一次。只提示密码的设备可只填密码。手动输入、委托给 Agent 或超过 30 秒会停止自动填写；未识别的提示可直接在终端操作。Telnet 传输为明文，仅用于可信网络。
-- 点击「MCP → 本地模拟器」进入实验环境。左下角「设置 → 开发模式」临时显示 IPC 诊断信息。自动化测试不读写用户的会话库。
+- 左下角「设置 → 开发模式」可临时显示 IPC 诊断信息。自动化测试使用隔离的工作区和本机回环服务。
 
 ## 构建与验证
 
@@ -28,23 +28,15 @@ Windows x64、WebView2。双击 `dist/WeTerm.exe` 运行，不需要安装开发
 
 构建只发布 `dist/WeTerm.exe`。新版编译成功后，脚本会结束从该路径运行的旧实例并覆盖文件，当前连接会断开。其他目录的同名程序不受影响。
 
-手测：从「MCP → 本地模拟器」打开终端；输入 echo 你好，退格修改再回车；status 检查颜色；progress 观察同一行更新，Ctrl+C 中断；clear 清屏。调整窗口大小，检查裁切、滚动、中文输入法及选中复制。
+手测：连接本机回环 Telnet 服务，检查输入、回显、退格、窗口调整、滚动、中文输入法及选中复制。
 
-internal/sim 负责模拟回显与历史；cmd/weterm 绑定 Go 服务并推送更新通知；cmd/weterm/frontend/TerminalPane.tsx 按会话串行获取增量并交给 xterm.js。revision 以 Unicode 码点计数，每个会话保留最近 65536 个码点。cmd/weterm/frontend/adapter.ts 由 MyGo 生成。internal/live 与 internal/ftp 分别实现设备连接和独立文件服务。
+internal/live 管理设备连接；cmd/weterm 绑定 Go 服务并推送更新通知；cmd/weterm/frontend/TerminalPane.tsx 按会话串行获取增量并交给 xterm.js。revision 以 Unicode 码点计数，每个会话保留最近 65536 个码点。cmd/weterm/frontend/adapter.ts 由 MyGo 生成。internal/live 与 internal/ftp 分别实现设备连接和独立文件服务。
 
 ## 阶段 02：终端快照
 
 xterm.js 是唯一的屏幕解释器。写入回调后读取 active buffer 的 baseY，而不是随手动滚动变化的 viewportY。Go 保存当前网格文本、主/备用屏、零基光标列和行、网格尺寸及 revision。开发模式中可查看已确认的 revision。仅窗口尺寸变化也会更新快照。历史记录含控制字符，屏幕只保留每行可见文本及光标前的空格；两者不可互相替代。
 
-`dev.ps1 -Smoke` 另检查首屏提示符、清屏、中文退格、ANSI 样式、超屏滚动和异步进度覆盖。`CurrentScreen()` 的布尔值表示快照是否追上后端最新输出；false 时不能当作实时画面。尚不支持页面丢失后恢复已截断的历史。
-
-## 阶段 03：多标签会话
-
-1. 从「MCP → 本地模拟器」打开模拟会话，在 `lab-01` 运行 `progress`，立即再次打开本地模拟器，在 `lab-02` 输入 `echo 你好`。
-2. `lab-01` 收到新输出时出现小圆点。切回看 `Progress 100%` 和 `Done`，再切回 `lab-02`，确认回显和输入行保留。
-3. 点 `×` 关闭一个会话。关闭当前标签会切到右邻（没有则左邻），关闭最后一个标签后可新建。关闭会丢弃该模拟会话；退出应用后不保留任何会话。
-
-Go 按创建顺序分配不复用的会话 ID，输入、后台事件、回显和屏幕快照均按 ID 路由。每个标签保留一个 xterm.js 实例，切换时隐藏而不是销毁，所以后台也可以更新快照。`-Smoke` 驱动实际标签按钮并读取 Go 侧已确认的屏幕，检查后台输出隔离、未读标记和关闭重建。
+`dev.ps1 -Smoke` 通过本机回环 Telnet 和 MCP HTTP 检查首屏、托管及屏幕回传。
 
 ## MCP · 桌面会话接入
 
@@ -60,7 +52,7 @@ Go 按创建顺序分配不复用的会话 ID，输入、后台事件、回显�
 
 在「MCP → 监听端口」输入 1–65535 的整数，点击「应用端口」即可切换，无需重启。即使启动时端口被占用也可在此修改或重试。本机与远程共用同一端口，设置保存在 `%APPDATA%\WeTerm\mcp.json`。新端口被占用时保留原监听。切换成功后请更新 Agent 的 URL 并重新连接，原远程令牌不变。旧版本未保存端口，升级后使用新默认值 `18765`。
 
-升级后请重新连接 Agent 并刷新工具列表。HTTP 服务 `0.10.0` 将 `line` 移入 `actions`，不再接受顶层 `line`。`open` 直接建连，不公开会话库、未共享连接、FTP 或保存的凭据。旧的本地模拟器和命名管道仅用于回归测试。一个进程只能占用一个监听端口。
+升级后请重新连接 Agent 并刷新工具列表。HTTP 服务 `0.10.0` 将 `line` 移入 `actions`，不再接受顶层 `line`。`open` 直接建连，不公开会话库、未共享连接、FTP 或保存的凭据。一个进程只能占用一个监听端口。
 
 ### 使用已有终端
 
@@ -114,7 +106,7 @@ WeTerm 运行时，Agent 可直接调用 `open`，不用你先建标签或点击
 
 FTP 面板的「监听网卡」可选择本机 IPv4 地址，或选择「所有 IPv4 网卡」让设备经任一本机网卡连接。全网卡模式显示可供设备使用的地址及 FTP 命令；需按设备实际网络选择可达地址。
 
-`./dev.ps1 -Smoke` 验证 WebView2 界面、本机回环终端与 MCP HTTP 的完全托管和屏幕回传，以及独立命名管道的双客户端模拟测试。`go test -run TestLiveHTTP ./cmd/weterm` 使用本机临时 Telnet 和 SSH 服务验证组合输入，不访问公司设备。模拟测试在临时目录构建 `weterm-mcp.exe`，测试结束后自动清理。正式 HTTP 接入只需要 `WeTerm.exe`。
+`./dev.ps1 -Smoke` 验证 WebView2 界面、本机回环 Telnet 与 MCP HTTP 的完全托管和屏幕回传。`go test -run TestLiveHTTP ./cmd/weterm` 使用本机临时 Telnet 和 SSH 服务验证组合输入，不访问外部设备。正式 HTTP 接入只需要 `WeTerm.exe`。
 
 ## P6 · 手动连接（Windows）
 
@@ -122,7 +114,7 @@ SSH 主机地址可填写 `%USERPROFILE%\.ssh\config` 中的 `Host` 别名。WeT
 
 技术栈：MyGo + Go + React + TypeScript + xterm.js。在「开始」页输入获准使用的主机和端口，选择 UTF-8 / GBK，及 CRLF / CR / LF。Telnet 默认为 23、CRLF；SSH 默认为 22、CR。Telnet 只用于可信隔离管理网络，登录信息明文传输。SSH 支持密码和本地私钥登录，首次自动记录主机密钥，后续连接自动校验；可按需保存密码。暂不支持跳板机或交互式二次认证。远端断开后保留当前回显，点 × 释放。窗口退出不恢复连接。
 
-真实连接由 `internal/live` 包管理，与 `internal/sim` 分开，默认仅人工使用；标签栏加号打开新连接表单。回环测试使用 127.0.0.1 随机端口，不连接外部设备。
+真实连接由 `internal/live` 包管理；标签栏加号打开新连接表单。回环测试使用 127.0.0.1 随机端口，不连接外部设备。
 
 ## P7 · 临时 FTP 文件交换
 

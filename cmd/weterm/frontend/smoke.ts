@@ -1,4 +1,4 @@
-import type { Terminal } from '@xterm/xterm'
+﻿import type { Terminal } from '@xterm/xterm'
 import { WeTermBridge as bridge, type Screen } from './adapter'
 import { addRecent, currentProfile, defaults, loadLibrary, parseTarget, profile, restoreWorkspace, serialize } from './profiles'
 
@@ -26,16 +26,10 @@ function input(selector: string, value: string) {
   field.dispatchEvent(new Event('input', {bubbles:true}))
 }
 
-async function openSimulation() {
-  click('.mcp-tool')
-  await wait('MCP menu', () => !!document.querySelector('dialog[open] .new-simulation'))
-  click('.new-simulation')
-}
-
 async function workspaceSmoke() {
   await wait('start page', () => !!document.querySelector('.connection-form'))
   check((await bridge.tabs()).length === 0, 'Unexpected startup tabs')
-  check(!document.querySelector('.control, article'), 'Lab UI leaked into start page')
+  check(!document.querySelector('.control, article'), 'Terminal UI leaked into start page')
   await bridge.smokePreview('start')
   click('.advanced')
   await wait('backspace setting', () => !!document.querySelector('[aria-label="退格方式"]'))
@@ -223,16 +217,6 @@ async function telnetFormSmoke() {
   }
 }
 
-async function screen(id: string, label: string, condition: (v: Screen) => boolean) {
-  await wait(`${id} ${label}`, async () => {
-    const v = await bridge.smokeScreen(id)
-    if (!v.rows) return false
-    check(!v.alternate && !/[\x1b\r]/.test(v.screen), 'Unexpected grid or control character')
-    const prompt = id + '> '
-    return v.screen.split('\n')[v.cursor_y] === prompt && v.cursor_x === prompt.length && condition(v)
-  })
-}
-
 function ctrl(term: Terminal, key: string, shiftKey = false, repeat = false) {
   const event = new KeyboardEvent('keydown', {key, ctrlKey:true, shiftKey, repeat, bubbles:true, cancelable:true})
   Object.defineProperty(event, 'keyCode', {value:key.toUpperCase().charCodeAt(0)})
@@ -316,14 +300,26 @@ async function shortcutSmoke(term: Terminal) {
   }
 }
 
-// Drive xterm input and real tab buttons; assertions read Go's published copy.
 export async function runSmoke(terminals: Map<string, Terminal>) {
   await workspaceSmoke()
-  await openSimulation()
-  const a = 'lab-01', b = 'lab-02'
+  const tab = (id: string) => `[data-tab="${id}"]`
+  const close = (id: string) => `[data-close="${id}"]`
   const active = (id: string) => !!document.querySelector(`[data-pane="${id}"]:not([inert])`)
   const focused = (id: string) => terminals.get(id)?.textarea === document.activeElement
-  await screen(a, 'initial prompt', v => v.screen.includes('local simulator'))
+  async function screen(id: string, label: string, condition: (v: Screen) => boolean) {
+    await wait(label, async () => {
+      const v = await bridge.smokeScreen(id)
+      return v.rows > 0 && condition(v)
+    })
+  }
+  async function openTerminal() {
+    const id = await bridge.smokeTerminal()
+    await wait('new Telnet tab', () => !!document.querySelector(tab(id) + ':enabled'))
+    click(tab(id))
+    await screen(id, 'first screen', v => active(id) && focused(id) && v.screen.includes('Loopback terminal'))
+    return id
+  }
+  const a = await openTerminal()
   const first = terminals.get(a)!
   click('.row-main')
   await wait('sidebar selection without leaving terminal', () => active(a) && !!document.querySelector('.entry[data-selected=true]'))
@@ -335,8 +331,8 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   await shortcutSmoke(first)
   ctrl(first,'f',true)
   await wait('terminal search', () => !!document.querySelector('.term-search input'))
-  input('.term-search input','simulator')
-  await wait('match in xterm buffer', () => first.getSelection() === 'simulator')
+  input('.term-search input','Loopback')
+  await wait('match in xterm buffer', () => first.getSelection() === 'Loopback')
   click('.term-search button:last-child')
   await wait('focus after search', () => focused(a))
   for (const [key, expected] of [['+',16],['0',15]] as const) {
@@ -345,86 +341,40 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   }
   check(terminals.get(a) === first, 'Appearance changes remounted the terminal')
   await bridge.smokePreview('session')
-  const action = (name: string) => '[data-action="' + name + '"]'
-  const enabled = (name: string) => !!document.querySelector(action(name) + ':enabled')
-  first.input('echo handoff\r')
-  await screen(a, 'prior manual input', v => v.screen.includes('\nhandoff\n'))
-  await wait('simulated client', () => !!document.querySelector('.control select:enabled'))
-  const choice = document.querySelector<HTMLSelectElement>('.control select')!
-  choice.selectedIndex = 1
-  choice.dispatchEvent(new Event('change', {bubbles:true}))
-  await wait('offer enabled', () => enabled('offer'))
-  const {readClipboardText} = bridge
-  let resolvePaste!: (value:string) => void
-  const delayed = new Promise<string>(resolve => { resolvePaste = resolve })
-  let reads = 0
-  const sent: string[] = []
-  const listener = first.onData(s => sent.push(s))
-  Object.assign(bridge, { readClipboardText: () => { ++reads; return delayed } })
-  try {
-    ctrl(first,'v')
-    click(action('offer'))
-    await wait('offered', () => enabled('recall') && !!first.options.disableStdin)
-    ctrl(first,'v')
-    resolvePaste('late input\n')
-    await delayed
-    check(reads === 1 && !sent.length && !document.querySelector('.paste-preview'), 'Paste crossed MCP handoff')
-  } finally {
-    Object.assign(bridge, { readClipboardText })
-    listener.dispose()
-  }
-  await bridge.smokeClaim(a)
-  // Trigger a desktop refresh using the same control path as the live event.
-  await wait('client claimed', () => enabled('pause'))
-  click(action('pause'))
-  await wait('paused', () => enabled('resume'))
-  click(action('resume'))
-  await wait('resumed', () => enabled('pause'))
-  click(action('recall'))
-  await wait('manual control', () => !first.options.disableStdin && !!document.querySelector('.control select:enabled'))
-  check(terminals.get(a) === first, 'Terminal remounted on recall')
-  await screen(a, 'history after recall', v => v.screen.includes('\nhandoff\n'))
-  first.input('clear\r')
-  await screen(a, 'clear', v => v.cursor_y === 0 && v.screen.replace(/\n+$/, '') === 'lab-01> ')
-  first.input('echo 你好x\x7f\r')
-  await screen(a, 'backspace', v => v.cursor_y === 2 && v.screen.startsWith('lab-01> echo 你好\n你好\n'))
-  first.input('status\r')
-  await screen(a, 'ANSI', v => v.screen.includes('link  UP') && v.screen.includes('中文回显正常'))
-  first.input('echo scroll\r'.repeat(first.rows + 1) + 'echo last\r')
-  await screen(a, 'scroll', v => v.cursor_y === v.rows - 1 && v.screen.split('\n')[v.rows - 2] === 'last' && !v.screen.includes('中文回显正常'))
-  first.input('progress\r')
-  await openSimulation()
-  await screen(b, 'second prompt', v => active(b) && v.screen.includes('local simulator'))
-  terminals.get(b)!.input('echo isolated\r')
-  await screen(b, 'independent input', v => v.screen.includes('\nisolated\n'))
+  first.input('中文\r')
+  await screen(a, 'Chinese echo', v => v.screen.includes('中文'))
+  const b = await openTerminal()
+  terminals.get(b)!.input('isolated\r')
+  await screen(b, 'independent input', v => v.screen.includes('isolated'))
   const before = await bridge.smokeScreen(b)
-  await screen(a, 'background progress', v => v.screen.includes('Progress 100%\nDone\n') && v.screen.split('Progress ').length === 2 && !v.screen.includes('isolated'))
+  await bridge.exchange(a, 'background\r', 0)
+  await screen(a, 'background output', v => v.screen.includes('background') && !v.screen.includes('isolated'))
   const after = await bridge.smokeScreen(b)
   check(active(b) && focused(b) && before.screen === after.screen && before.revision === after.revision, 'Background session interfered')
-  check(!!document.querySelector('[data-tab="lab-01"] .dot'), 'Missing unread indicator')
-  let finishRead!: (value:string) => void
+  await wait('unread indicator', () => !!document.querySelector(tab(a) + ' .dot'))
+  const {readClipboardText} = bridge
+  let finishRead!: (value: string) => void
   const background = new Promise<string>(resolve => { finishRead = resolve })
+  const sent: string[] = []
+  const listener = terminals.get(b)!.onData(s => sent.push(s))
   Object.assign(bridge, {readClipboardText: () => background})
   try {
     ctrl(terminals.get(b)!,'v',true)
-    click('[data-tab="lab-01"]')
-    await wait('restore first tab', () => active(a) && !document.querySelector('[data-tab="lab-01"] .dot'))
+    click(tab(a))
+    await wait('restore first tab', () => active(a) && !document.querySelector(tab(a) + ' .dot'))
     finishRead('wrong tab')
     await background
-    check((await bridge.smokeScreen(b)).revision === before.revision, 'Paste crossed a tab switch')
-  } finally { Object.assign(bridge, {readClipboardText}) }
+    check(!sent.length, 'Paste crossed a tab switch')
+  } finally {
+    listener.dispose()
+    Object.assign(bridge, {readClipboardText})
+  }
   check(terminals.get(a) === first, 'Tab remounted on activation')
-  click('[data-close="lab-02"]')
-  await wait('close background', () => active(a) && !terminals.has(b))
-  await openSimulation()
-  await screen('lab-03', 'third prompt', () => active('lab-03'))
-  click('[data-close="lab-03"]')
-  await wait('focus neighbor', () => active(a) && focused(a) && !terminals.has('lab-03'))
-  click('[data-close="lab-01"]')
-  await wait('close last tab', () => terminals.size === 0 && !!document.querySelector('.connection-form'))
-  check((await bridge.listSessions()).length === 0, 'Go sessions leaked')
-  await openSimulation()
-  await screen('lab-04', 'fresh tab', v => active('lab-04') && !v.screen.includes('Done'))
+  click(close(b))
+  await wait('close background tab', () => active(a) && !terminals.has(b))
+  const c = await openTerminal()
+  click(close(c))
+  await wait('focus neighbor', () => active(a) && focused(a) && !terminals.has(c))
 
   click('.ftp-toggle')
   await wait('loopback option', () => !!document.querySelector('.ftp select option[value="127.0.0.1"]'))
@@ -451,8 +401,13 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   click('.entry-tools [aria-label="删除会话配置"]')
   await wait('delete confirmation', () => !!document.querySelector('dialog[open] .danger'))
   click('dialog .danger')
-  await wait('profile deleted without closing terminal', () => !document.querySelector('.entry') && active('lab-04'))
+  await wait('profile deleted without closing terminal', () => !document.querySelector('.entry') && active(a))
+  click(close(a))
+  await wait('close last tab', () => terminals.size === 0 && !!document.querySelector('.connection-form'))
+  check((await bridge.tabs()).length === 0, 'Go sessions leaked')
 
+  const action = (name: string) => `[data-action="${name}"]`
+  const enabled = (name: string) => !!document.querySelector(action(name) + ':enabled')
   const operator = async (targeted: boolean) => {
     await wait('loopback tab', () => !!document.querySelector('[data-tab="net-fixture"]'))
     click('[data-tab="net-fixture"]')

@@ -13,7 +13,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"weterm.local/weterm/internal/live"
-	"weterm.local/weterm/internal/sim"
+	"weterm.local/weterm/internal/sessionview"
 )
 
 // Capture only the isolated test window, never a user's workspace.
@@ -37,27 +37,50 @@ func (b *WeTermBridge) SmokePreview(ctx context.Context, page string) error {
 	return os.WriteFile(".desktop/"+page+".png", png, 0600)
 }
 
-// SmokeScreen lets the hidden WebView test inspect the acknowledged Go copy,
-// not the frontend buffer that produced it. A zero grid means not current yet.
-func (b *WeTermBridge) SmokeScreen(id string) sim.Screen {
-	if b.smoke {
-		if v, ok := b.sessions.CurrentScreen(id); ok {
-			return v
-		}
+// SmokeTerminal opens a regular Telnet tab against a temporary echo peer.
+// It never runs a shell, and closing the tab also closes the peer.
+func (b *WeTermBridge) SmokeTerminal(ctx context.Context) (string, error) {
+	if !b.smoke {
+		return "", os.ErrPermission
 	}
-	return sim.Screen{}
+	l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		return "", err
+	}
+	opts := live.Options{Protocol: "telnet", Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, Encoding: "UTF-8", Enter: "CRLF"}
+	go func() {
+		c, err := l.Accept()
+		_ = l.Close()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		if _, err := io.WriteString(c, "Loopback terminal\r\n"); err == nil {
+			_, _ = io.Copy(c, c)
+		}
+	}()
+	id, err := b.network.connect(ctx, opts, nil, nil)
+	if err != nil {
+		_ = l.Close()
+		return "", err
+	}
+	b.mcpTabsChanged()
+	return id, nil
 }
 
-// Drives the operator controls only inside the isolated --smoke instance.
-func (b *WeTermBridge) SmokeClaim(id string) error {
-	if b.smoke && b.smokeClient != nil {
-		if err := b.smokeClient.Claim(id); err != nil {
-			return err
+// SmokeScreen inspects the acknowledged snapshot, not the frontend buffer.
+func (b *WeTermBridge) SmokeScreen(id string) sessionview.Screen {
+	if b.smoke {
+		n := &b.network
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		if c := n.find(id); c != nil {
+			if rev, _ := c.t.Position(); c.screen.Revision == rev {
+				return c.screen
+			}
 		}
-		tabsChanged.Broadcast(true)
-		return nil
 	}
-	return nil
+	return sessionview.Screen{}
 }
 
 // The hidden test drives the same HTTP listener and manual tab renderer as

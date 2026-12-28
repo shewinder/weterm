@@ -47,7 +47,5 @@ try {
     if ($Smoke) {
         & $go run ./cmd/weterm --smoke
         CheckExit
-        & $go test -tags=mcpintegration -count=1 -run '^TestDesktopMCP$' -v ./cmd/weterm
-        CheckExit
     } elseif (!$BuildOnly) { & $exe }
 } finally { Pop-Location }

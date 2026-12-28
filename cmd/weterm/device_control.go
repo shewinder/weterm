@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"weterm.local/weterm/internal/sim"
+	"weterm.local/weterm/internal/sessionview"
 )
 
 // All mutable fields below are guarded by networkTabs.mu. A fresh grant is
@@ -60,8 +60,8 @@ func (n *networkTabs) peers() []string {
 	slices.Sort(names)
 	return names
 }
-func (c *connection) tab() sim.Tab {
-	t := sim.Tab{ID: c.id}
+func (c *connection) tab() sessionview.Tab {
+	t := sessionview.Tab{ID: c.id}
 	if c.agentOpened {
 		t.Host, t.Protocol, t.Port = c.host, c.protocol, c.port
 	}
@@ -151,7 +151,7 @@ func (n *networkTabs) control(id, op, peer string) error {
 	}
 	return nil
 }
-func (n *networkTabs) publish(id string, v sim.Screen) (int, error) {
+func (n *networkTabs) publish(id string, v sessionview.Screen) (int, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	c := n.find(id)

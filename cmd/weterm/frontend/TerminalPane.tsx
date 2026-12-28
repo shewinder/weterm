@@ -23,7 +23,6 @@ type Props = {
 
 // Keep the xterm instance, output cursor and pending input alive when hidden.
 export default function TerminalPane({ id, active, managed, offered, paused, terminals, markUnread, markOffline, font, debug, rightClickMenu }: Props) {
-  const live = id.startsWith('net-')
   const [offline,setOffline] = useState(false)
   const [warning, setWarning] = useState('')
   const resizeGrid = useRef<() => void>(() => {})
@@ -78,19 +77,19 @@ export default function TerminalPane({ id, active, managed, offered, paused, ter
         if (frame.new_output) {
           await new Promise<void>(done => term.write(frame.new_output, done))
           if (disposed) return
-          if (!since) log(`${id} · Local session ready`)
+          if (!since) log(`${id} · Session ready`)
           else if (el.closest('[inert]')) markUnread(id)
           if (input.includes('\r') || !input) log(`RX  ${Array.from(frame.new_output).length} chars  ·  rev ${frame.revision}`)
           since = frame.revision
         }
         if (frame.new_output || layoutChanged || frame.truncated) {
-          const resizeRemote = live && layoutChanged && !frame.offline
+          const resizeRemote = layoutChanged && !frame.offline
           layoutChanged = false
           if (resizeRemote) await bridge.resizeManual(id,term.cols,term.rows)
           const ack = await bridge.publish(id, captureScreen(term, since))
           if (disposed) return
           if (ack !== since) throw new Error(`Unexpected screen revision: ${ack}`)
-          setStatus(frame.offline ? '已断开' : live ? '已连接' : 'Go IPC online')
+          setStatus(frame.offline ? '已断开' : '已连接')
           setRev(ack)
           setGrid(`${term.cols} × ${term.rows}`)
         }
@@ -98,8 +97,8 @@ export default function TerminalPane({ id, active, managed, offered, paused, ter
         if (!disposed) {
           // The desktop and MCP may cross during a handoff. Drop rejected
           // keystrokes, never replay them or poison the read-only output loop.
-          if (live && String(e).includes('GBK')) { setWarning(String(e)); return }
-          if (live && String(e).includes('session closed')) {
+          if (String(e).includes('GBK')) { setWarning(String(e)); return }
+          if (String(e).includes('session closed')) {
             // A resize/output callback may finish between closing and unmount.
             if (!(await bridge.tabs()).some(tab => tab.id === id)) return
           }
@@ -107,7 +106,7 @@ export default function TerminalPane({ id, active, managed, offered, paused, ter
             pending = ''; dirty = true; log('控制权已切换，未发送输入'); return
           }
           setWarning(String(e))
-          if (live) { setOffline(true); markOffline(id) }
+          setOffline(true); markOffline(id)
           failed = true
           setStatus('IPC error')
           log(String(e))
@@ -196,11 +195,6 @@ export default function TerminalPane({ id, active, managed, offered, paused, ter
     setQuery('')
   }
 
-  function command(cmd: string) {
-    const term = terminals.get(id)
-    term?.focus()
-    term?.input(cmd + '\r')
-  }
   return <div className="pane" data-pane={id} inert={!active}>
     <TerminalSurface terminal={() => terminals.get(id)} active={active} locked={managed || offered || paused || offline}
       rightClickMenu={rightClickMenu} warn={setWarning}>
@@ -221,9 +215,7 @@ export default function TerminalPane({ id, active, managed, offered, paused, ter
       <button title="关闭查找 (Esc)" onClick={closeFind}><X/></button>
     </div>}
     {warning && <div role="alert">{warning}<button onClick={() => setWarning('')}>关闭</button></div>}
-    <nav>{live ? <small>{offline ? '已断开' : paused ? '已暂停' : offered ? '等待接管' : managed ? '完全托管' : '人工操作'}</small> :
-      managed || offered ? <small>{offered ? '等待指定客户端接管 · 可取消委托' : paused ? '已暂停 Agent · 已开始的模拟输出仍可继续' : 'MCP 模拟会话 · 只读观察中'}</small> :
-      ['help', 'status', 'progress', 'clear'].map(cmd => <button key={cmd} onClick={() => command(cmd)}>{cmd}</button>)}
+    <nav><small>{offline ? '已断开' : paused ? '已暂停' : offered ? '等待接管' : managed ? '完全托管' : '人工操作'}</small>
       <span>{grid}</span>
       <button className="find-output" title="查找终端输出 (Ctrl+Shift+F)" onClick={() => { setFinding(true); findField.current?.select() }}><Search/>查找</button>
     </nav>

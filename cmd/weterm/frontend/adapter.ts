@@ -50,11 +50,7 @@ export interface Options {
   keyPassword: string;
 }
 
-/**
- * Screen describes the live terminal grid, not the user's scrollback viewport.
- * Cursor coordinates are zero-based cells, not string indices. A cursor at
- * Cols is legal in xterm's wrap-pending state. Revision counts output runes.
- */
+/** Screen is the acknowledged terminal grid at a particular output revision. */
 export interface Screen {
   revision: number;
   cols: number;
@@ -75,6 +71,7 @@ export interface Status {
   log: string[];
 }
 
+/** Tab is the desktop view of a connected terminal and its Agent handoff state. */
 export interface Tab {
   host: string;
   protocol: string;
@@ -107,7 +104,6 @@ export const WeTermBridge = {
   control: bind<[string, string, string], void>("WeTermBridge.Control", (id: string, op: string, peer: string) => [id, op, peer]),
   copyFTPPassword: bind<[], void>("WeTermBridge.CopyFTPPassword", () => []),
   copyTerminalText: bind<[string], void>("WeTermBridge.CopyTerminalText", (text: string) => [text]),
-  createSession: bind<[], string>("WeTermBridge.CreateSession", () => []),
   deleteCredential: bind<[string], void>("WeTermBridge.DeleteCredential", (id: string) => [id]),
   exchange: bind<[string, string, number], Delta>("WeTermBridge.Exchange", (id: string, input: string, since: number) => [id, input, since]),
   ftpAddresses: bind<[], Address[]>("WeTermBridge.FTPAddresses", () => []),
@@ -116,7 +112,6 @@ export const WeTermBridge = {
   ftpStatus: bind<[], Status>("WeTermBridge.FTPStatus", () => []),
   getAgentAccess: bind<[], AgentAccess>("WeTermBridge.GetAgentAccess", () => []),
   getAgentToken: bind<[], string>("WeTermBridge.GetAgentToken", () => []),
-  listSessions: bind<[], string[]>("WeTermBridge.ListSessions", () => []),
   loadCredential: bind<[string], string>("WeTermBridge.LoadCredential", (id: string) => [id]),
   /**
    * LoadWorkspace returns the saved workspace document, or an empty string when
@@ -145,8 +140,6 @@ export const WeTermBridge = {
    */
   setAgentPort: bind<[number], void>("WeTermBridge.SetAgentPort", (port: number) => [port]),
   setRemoteAccess: bind<[boolean], void>("WeTermBridge.SetRemoteAccess", (remote: boolean) => [remote]),
-  /** Drives the operator controls only inside the isolated --smoke instance. */
-  smokeClaim: bind<[string], void>("WeTermBridge.SmokeClaim", (id: string) => [id]),
   /**
    * The hidden test drives the same HTTP listener and manual tab renderer as
    * the desktop. The target and the only accepted input are fixed here.
@@ -155,11 +148,13 @@ export const WeTermBridge = {
   smokeMode: bind<[], boolean>("WeTermBridge.SmokeMode", () => []),
   /** Capture only the isolated test window, never a user's workspace. */
   smokePreview: bind<[string], void>("WeTermBridge.SmokePreview", (page: string) => [page]),
-  /**
-   * SmokeScreen lets the hidden WebView test inspect the acknowledged Go copy,
-   * not the frontend buffer that produced it. A zero grid means not current yet.
-   */
+  /** SmokeScreen inspects the acknowledged snapshot, not the frontend buffer. */
   smokeScreen: bind<[string], Screen>("WeTermBridge.SmokeScreen", (id: string) => [id]),
+  /**
+   * SmokeTerminal opens a regular Telnet tab against a temporary echo peer.
+   * It never runs a shell, and closing the tab also closes the peer.
+   */
+  smokeTerminal: bind<[], string>("WeTermBridge.SmokeTerminal", () => []),
   startFTP: bind<[Config], void>("WeTermBridge.StartFTP", (c: Config) => [c]),
   stopFTP: bind<[], void>("WeTermBridge.StopFTP", () => []),
   tabs: bind<[], Tab[]>("WeTermBridge.Tabs", () => []),

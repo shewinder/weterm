@@ -1,6 +1,6 @@
 import { WeTermBridge as agentBridge, type AgentAccess } from './adapter'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowRight, FlaskConical, Search, X } from 'lucide-react'
+import { ArrowRight, Search, X } from 'lucide-react'
 import { endpoint, label, matches, parseTarget, type Preferences, type Profile } from './profiles'
 
 export type Tool = 'mcp' | 'settings' | 'shortcuts' | 'search' | 'delete'
@@ -38,11 +38,10 @@ export function Settings({ prefs, update }: {prefs: Preferences; update: (p: Pre
       {Array.from({length:14},(_,i) => <option key={i} value={i+11}>{i+11} px</option>)}
     </select></label>
     <label>开发模式 · 显示 IPC 调试信息<input type="checkbox" checked={prefs.debug} onChange={e => update({...prefs,debug:e.target.checked})}/></label>
-    <p>只影响本次运行。模拟终端可在顶部 MCP 面板中打开。</p>
   </div>
 }
 
-export function AgentPanel({ ready, peers, create, onReady }: { ready: boolean; peers: string[]; create: () => void; onReady: (ready:boolean) => void }) {
+export function AgentPanel({ ready, peers, onReady }: { ready: boolean; peers: string[]; onReady: (ready:boolean) => void }) {
   const [access,setAccess] = useState<AgentAccess>()
   const [port,setPort] = useState('')
   const portNumber = Number(port)
@@ -108,7 +107,6 @@ export function AgentPanel({ ready, peers, create, onReady }: { ready: boolean; 
     </div>
     <div className="peer-list">{peers.length ? peers.join('　·　') : '暂无已连接客户端'}</div>
     <p>Agent 可直接新建 SSH / Telnet 连接。已有标签需要你委托后才能接管。</p>
-    <button className="secondary new-simulation" onClick={create}><FlaskConical/>本地模拟器</button>
   </>
 }
 

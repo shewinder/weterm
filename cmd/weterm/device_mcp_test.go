@@ -19,7 +19,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/crypto/ssh"
 	"weterm.local/weterm/internal/live"
-	"weterm.local/weterm/internal/sim"
+	"weterm.local/weterm/internal/sessionview"
 )
 
 // Both protocols use ephemeral loopback listeners. No actual device, user
@@ -436,7 +436,6 @@ func TestLiveHTTP(t *testing.T) {
 			b := &WeTermBridge{mcpTabsChanged: func() {}}
 			b.network.notify = func(string) {}
 			defer b.network.shutdown()
-			b.sessions.Create() // smoke fixture must not be returned by the HTTP tools
 			handler, cleanup := newDeviceHTTP(&b.network, b.mcpTabsChanged)
 			defer cleanup()
 			srv := httptest.NewServer(agentHandler(handler, false, ""))
@@ -485,7 +484,7 @@ func TestLiveHTTP(t *testing.T) {
 			call(a, "open", args{"host": opts.Host, "protocol": "ssh", "port": opts.Port, "username": "fixture"}, true, nil)
 			call(a, "open", args{"host": opts.Host, "protocol": "ssh", "port": -1}, true, nil)
 			call(a, "open", args{"host": opts.Host, "protocol": "telnet", "port": opts.Port, "wait_ms": -1}, true, nil)
-			if len(b.Tabs()) != 1 {
+			if len(b.Tabs()) != 0 {
 				t.Fatal("invalid open created a tab")
 			}
 
@@ -501,8 +500,8 @@ func TestLiveHTTP(t *testing.T) {
 			if opened.ID == "" || opened.State != "open" || !strings.Contains(opened.Output, "ready>") {
 				t.Fatal("open did not return initial output", opened)
 			}
-			if tab := b.Tabs()[1]; tab.ID != opened.ID || !tab.Managed || tab.Peer != owner.Client || tab.Host != auto.Host || tab.Port != auto.Port || tab.Protocol != protocol {
-				t.Fatal("missing desktop tab", tab)
+			if tabs := b.Tabs(); len(tabs) != 1 || tabs[0].ID != opened.ID || !tabs[0].Managed || tabs[0].Peer != owner.Client || tabs[0].Host != auto.Host || tabs[0].Port != auto.Port || tabs[0].Protocol != protocol {
+				t.Fatal("missing desktop tab", tabs)
 			}
 			var owned deviceList
 			call(a, "list_sessions", args{}, false, &owned)
@@ -532,7 +531,7 @@ func TestLiveHTTP(t *testing.T) {
 				t.Fatal(ctx.Err())
 			}
 			call(a, "close", autoTarget, false, nil)
-			if len(b.Tabs()) != 1 {
+			if len(b.Tabs()) != 0 {
 				t.Fatal("agent tab not removed")
 			}
 			call(a, "interact", autoSend, true, nil)
@@ -540,11 +539,17 @@ func TestLiveHTTP(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			call(a, "list_sessions", args{}, false, &isolated)
+			if len(isolated.Sessions) != 0 {
+				t.Fatal("unoffered desktop tab visible to Agent")
+			}
+			call(a, "interact", args{"session_id": id, "wait_ms": 0}, true, nil)
+			call(a, "close", args{"session_id": id}, true, nil)
 			var first live.Delta
 			wait(func() bool { first, _ = b.Exchange(id, "", 0); return strings.Contains(first.Output, "ready>") })
 			publish := func(rev int, text string) {
 				t.Helper()
-				if _, e := b.Publish(id, sim.Screen{Revision: rev, Cols: 80, Rows: 1, Text: text}); e != nil {
+				if _, e := b.Publish(id, sessionview.Screen{Revision: rev, Cols: 80, Rows: 1, Text: text}); e != nil {
 					t.Fatal(e)
 				}
 			}
@@ -598,7 +603,7 @@ func TestLiveHTTP(t *testing.T) {
 			} {
 				call(a, "interact", args{"session_id": id, "actions": []args{{"line": "must not send"}, bad}}, true, nil)
 			}
-			if !b.Tabs()[1].Offered {
+			if !b.Tabs()[0].Offered {
 				t.Fatal("invalid batch claimed the tab")
 			}
 			batch := args{"session_id": id, "since": first.Revision, "wait_ms": 1500, "quiet_ms": 1, "actions": []args{
@@ -645,11 +650,11 @@ func TestLiveHTTP(t *testing.T) {
 			call(other, "interact", direct, true, nil)
 			// Unknown fields are ignored, while known arguments remain validated.
 			call(a, "interact", args{"session_id": id, "actions": []args{}, "since": -1}, true, nil)
-			if !b.Tabs()[1].Offered {
+			if !b.Tabs()[0].Offered {
 				t.Fatal("invalid interaction claimed the tab")
 			}
 			call(a, "interact", read, false, &snap)
-			if tab := b.Tabs()[1]; !tab.Managed || tab.Offered || tab.Peer != owner.Client {
+			if tab := b.Tabs()[0]; !tab.Managed || tab.Offered || tab.Peer != owner.Client {
 				t.Fatal("read did not claim", tab)
 			}
 			call(other, "interact", direct, true, nil)
@@ -700,7 +705,7 @@ func TestLiveHTTP(t *testing.T) {
 
 			call(a, "interact", read, false, nil)
 			a.Close()
-			wait(func() bool { tab := b.Tabs()[1]; return !tab.Managed && !tab.Offered })
+			wait(func() bool { tab := b.Tabs()[0]; return !tab.Managed && !tab.Offered })
 			close(drop)
 			wait(func() bool { d, _ := b.Exchange(id, "", 0); return d.Offline })
 			if b.Control(id, "offer", b.Peers()[0]) == nil {

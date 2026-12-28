@@ -48,9 +48,7 @@ function App() {
   const ids = tabs.map(tab => tab.id)
   const active = selected === 'home' ? '' : ids.includes(selected) ? selected : ids[0] ?? ''
   const current = tabs.find(t => t.id === active)
-  const isDevice = active.startsWith('net-')
-  const recipients = peers.filter(p => p.startsWith('HTTP-') === isDevice)
-  const peer = recipients.includes(target) ? target : ''
+  const peer = peers.includes(target) ? target : ''
   const { saved, recent, prefs } = library
 
   const refresh = useCallback(async () => {
@@ -200,21 +198,15 @@ function App() {
     } catch (e) { setError(String(e)) }
     finally { setBusy(false) }
   }
-  async function changeTabs(closeId?: string) {
+  async function closeTab(closeId: string) {
     if (busy) return
     setBusy(true); setError(''); setTool(undefined)
     try {
-      if (!closeId) {
-        const id = await bridge.createSession()
-        await refresh(); select(id)
-      } else {
-        await bridge.closeSession(closeId)
-        setMeta(prev => { const next={...prev}; delete next[closeId]; return next })
-        const remaining = ids.filter(id => id !== closeId)
-        await refresh()
-        const neighbor = remaining[Math.min(ids.indexOf(closeId), remaining.length - 1)]
-        if (active === closeId) select(neighbor ?? '')
-      }
+      await bridge.closeSession(closeId)
+      const remaining = ids.filter(id => id !== closeId)
+      await refresh()
+      const neighbor = remaining[Math.min(ids.indexOf(closeId), remaining.length - 1)]
+      if (active === closeId) select(neighbor ?? '')
     } catch (e) { setError(String(e)) }
     finally { setBusy(false) }
   }
@@ -284,26 +276,26 @@ function App() {
           {tabs.map(({id,managed}) => <div key={id} className="tab" data-active={active === id}>
             <button ref={active === id ? activeTab : null} disabled={busy} title={meta[id]?.profile ? endpoint(meta[id].profile!) : id} data-tab={id}
               onClick={() => select(id)}>{managed ? <Bot/> : <TerminalSquare/>}<span>{tabName(id,meta[id])}</span>{unread.has(id) && <i className="dot"/>}</button>
-            <button className="close" aria-label={`关闭 ${id}`} disabled={busy} data-close={id} onClick={() => changeTabs(id)}><X/></button>
+            <button className="close" aria-label={`关闭 ${id}`} disabled={busy} data-close={id} onClick={() => closeTab(id)}><X/></button>
           </div>)}
         </div>
         <button className="add" title="新建连接 (Ctrl+Shift+N)" aria-label="新建连接" disabled={busy || connecting} onClick={() => pick()}><Plus/></button>
         <button className="collapse" title="切换侧栏 (Ctrl+Shift+B)" aria-label="切换侧栏" onClick={() => togglePanel(panel)}><PanelLeft/></button>
       </div>
-      {current && !meta[active]?.offline && (isDevice || current.peer || recipients.length > 0) &&
+      {current && !meta[active]?.offline &&
         <div className="control" role="group" aria-label="会话控制">
-        <strong>{isDevice ? 'MCP' : '模拟会话'}</strong>
+        <strong>MCP</strong>
         {current.offered || current.managed ? <>
-          <span aria-live="polite">{current.peer && current.peer + ' · '}{isDevice && '完全托管 · '}{current.paused ? '已暂停' : current.offered ? '等待接管' : '正在控制'}</span>
+          <span aria-live="polite">{current.peer && current.peer + ' · '}完全托管 · {current.paused ? '已暂停' : current.offered ? '等待接管' : '正在控制'}</span>
           {(current.managed || current.paused) && <button disabled={busy} data-action={current.paused ? 'resume' : 'pause'}
             onClick={() => control(current.paused ? 'resume' : 'pause')}>{current.paused ? '恢复' : '暂停'}</button>}
           <button disabled={busy} data-action="recall" onClick={() => control('recall')}>{current.offered ? '取消委托' : '收回控制'}</button>
         </> : <>
-          {(!isDevice || recipients.length > 0) && <select aria-label="选择客户端" value={peer} disabled={busy || !recipients.length} onChange={e => setTarget(e.target.value)}>
-            <option value="">{isDevice ? '任意客户端' : '选择客户端'}</option>
-            {recipients.map(name => <option key={name} value={name}>{name}</option>)}
+          {peers.length > 0 && <select aria-label="选择客户端" value={peer} disabled={busy} onChange={e => setTarget(e.target.value)}>
+            <option value="">任意客户端</option>
+            {peers.map(name => <option key={name} value={name}>{name}</option>)}
           </select>}
-          <button disabled={busy || (!isDevice && !peer)} data-action="offer" title={isDevice ? '共享当前屏幕和后续输出，允许接管的客户端直接输入' : '委托模拟会话'} onClick={() => control('offer')}>{isDevice ? '完全托管' : '委托当前会话'}</button>
+          <button disabled={busy} data-action="offer" title="共享当前屏幕和后续输出，允许接管的客户端直接输入" onClick={() => control('offer')}>完全托管</button>
         </>}
       </div>}
       {error && <div role="alert"><CircleAlert/>{error}<button title="关闭提示" onClick={() => setError('')}><X/></button></div>}
@@ -319,7 +311,7 @@ function App() {
     <FtpPanel active={active} visible={ftpOpen} onRunning={setFtpRunning} hide={() => { setFtpOpen(false); terminals.get(active)?.focus() }}/>
     <footer>
       <i className={`led ${!ready || meta[active]?.offline ? 'offline' : ''}`}/>
-      <span>{!ready ? '启动中' : !active ? '就绪' : meta[active]?.offline ? '已断开' : selectedProfile ? '已连接' : '本地模拟'}</span>
+      <span>{!ready ? '启动中' : !active ? '就绪' : meta[active]?.offline ? '已断开' : '已连接'}</span>
       <span className="divider"/><Monitor/>{ids.length} 个会话
       {selectedProfile && <><span className="divider"/><span className="endpoint">{selectedProfile.protocol.toUpperCase()} · {endpoint(selectedProfile)}</span>
         {meta[active]?.offline && <button onClick={() => pick(selectedProfile)}>重新连接</button>}</>}
@@ -331,7 +323,7 @@ function App() {
       {tool === 'search' && <Finder items={[...saved,...recent]} pick={pick} quick={quick}/>}
       {tool === 'settings' && <Settings prefs={prefs} update={p => store(lib => ({...lib,prefs:p}))}/>}
       {tool === 'shortcuts' && shortcuts.map(([name,key]) => <div className="shortcut" key={name}>{name}<kbd>{key}</kbd></div>)}
-      {tool === 'mcp' && <AgentPanel onReady={setMcpReady} ready={mcpReady} peers={peers} create={() => changeTabs()}/>}
+      {tool === 'mcp' && <AgentPanel onReady={setMcpReady} ready={mcpReady} peers={peers}/>}
       {tool === 'delete' && deleting && <><p>删除「{label(deleting)}」的本地配置？已打开的终端不受影响。</p>
         <button className="danger" onClick={() => {
           setTool(undefined)

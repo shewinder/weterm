@@ -183,7 +183,7 @@ export function Sidebar({ side, tabs, active, meta, unread, library, select, pic
         {!live.length && <p>{q ? '无匹配会话' : '暂无活动会话'}</p>}
         {live.map(({id,managed}) => <button key={id} className="live-row" aria-current={id === active} title={tabName(id,meta[id])} onClick={() => select(id)}>
           <i className={`led ${meta[id]?.offline ? 'offline' : managed ? 'agent' : ''}`}/><span>{tabName(id,meta[id])}</span>
-          {unread.has(id) ? <i className="dot"/> : <small>{meta[id]?.profile?.protocol.toUpperCase() || (managed ? 'MCP' : '模拟')}</small>}
+          {unread.has(id) ? <i className="dot"/> : <small>{meta[id]?.profile?.protocol.toUpperCase() || (managed ? 'MCP' : '')}</small>}
         </button>)}
       </details>}
       {side === 'history' ? <>

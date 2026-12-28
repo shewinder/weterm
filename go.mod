@@ -3,7 +3,6 @@ module weterm.local/weterm
 go 1.27.3
 
 require (
-	github.com/Microsoft/go-winio v0.6.4
 	github.com/egoist/mygo v1.0.0-beta.17
 	github.com/fclairamb/ftpserverlib v0.35.1
 	github.com/google/jsonschema-go v0.4.3
