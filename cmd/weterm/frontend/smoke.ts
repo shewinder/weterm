@@ -336,8 +336,8 @@ async function shortcutSmoke(term: Terminal) {
   }
   try {
     term.focus()
-    for (const key of ['k','b','n','f']) ctrl(term,key)
-    check(sent.join('') === '\x0b\x02\x0e\x06', 'Device control letters intercepted')
+    for (const key of ['k','b','n','f','d']) ctrl(term,key)
+    check(sent.join('') === '\x0b\x02\x0e\x06\x04', 'Device control letters intercepted')
     ctrl(term,'k',true)
     await wait('shifted connection search', () => !!document.querySelector('dialog[open] .finder input'))
     click('dialog h3 button')
@@ -415,6 +415,19 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   }
   const a = await openTerminal()
   const first = terminals.get(a)!
+  const originalName = document.querySelector(tab(a))!.textContent
+  async function duplicate(byShortcut: boolean) {
+    const existing = new Set(terminals.keys())
+    if (byShortcut) ctrl(first, 'd', true)
+    else click('.duplicate-tab')
+    await wait('duplicate terminal in the same window', () => terminals.size === existing.size + 1)
+    const id = [...terminals.keys()].find(id => !existing.has(id))!
+    await screen(id, 'independent duplicate tab', v => active(id) && focused(id) && v.screen.includes('Loopback terminal') && !v.screen.includes('中文'))
+    check((await bridge.tabs()).length === existing.size + 1, 'Duplicate did not create exactly one new connection')
+    const name = `${originalName} (${existing.size + 1})`
+    check(document.querySelector(tab(id))?.textContent === name && document.querySelector('.live-row[aria-current=true]')?.getAttribute('title') === name, 'Incorrect duplicate label')
+    return id
+  }
   click('.row-main')
   await wait('sidebar selection without leaving terminal', () => active(a) && !!document.querySelector('.entry[data-selected=true]'))
   check(!document.querySelector('article'), 'Diagnostics enabled by default')
@@ -437,10 +450,13 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   await bridge.smokePreview('session')
   first.input('中文\r')
   await screen(a, 'Chinese echo', v => v.screen.includes('中文'))
-  const b = await openTerminal()
+  const b = await duplicate(true)
   terminals.get(b)!.input('isolated\r')
   await screen(b, 'independent input', v => v.screen.includes('isolated'))
   const before = await bridge.smokeScreen(b)
+  const c = await duplicate(false)
+  click(tab(b))
+  await wait('return to first duplicate', () => active(b) && focused(b))
   await bridge.exchange(a, 'background\r', 0)
   await screen(a, 'background output', v => v.screen.includes('background') && !v.screen.includes('isolated'))
   const after = await bridge.smokeScreen(b)
@@ -466,7 +482,9 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   check(terminals.get(a) === first, 'Tab remounted on activation')
   click(close(b))
   await wait('close background tab', () => active(a) && !terminals.has(b))
-  const c = await openTerminal()
+  check(document.querySelector(tab(c))?.textContent === `${originalName} (3)` && document.querySelector(tab(a))?.textContent === originalName, 'Closing a tab renumbered siblings')
+  click(tab(c))
+  await wait('activate remaining duplicate', () => active(c) && focused(c))
   click(close(c))
   await wait('focus neighbor', () => active(a) && focused(a) && !terminals.has(c))
 

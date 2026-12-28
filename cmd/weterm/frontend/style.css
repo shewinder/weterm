@@ -90,6 +90,7 @@ summary span { margin-left:auto; color:var(--muted); font:12px var(--mono); padd
 .live-row { width:100%; justify-content:flex-start; gap:10px; padding:6px 10px 6px 30px; }
 .live-row[aria-current=true] { background:#1c3936; color:var(--accent); }
 .live-row span, .row-main span, .tab button span, .finder button span,.endpoint { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tab-number { flex:none; font-weight:inherit; font-variant-numeric:tabular-nums; }
 .live-row small, .live-row .dot { margin-left:auto; font-size:10px; }
 .entry { display:flex; align-items:center; border-radius:5px; position:relative; }
 .row-main { flex:1; min-width:0; text-align:left; justify-content:flex-start; }
@@ -128,10 +129,11 @@ section { grid-area:2/3; display:flex; flex-direction:column; min-width:0; }
 .tab[data-active=true] .lucide:not(.lucide-x) { color:var(--accent); }
 .tab button[data-tab],.home-tab { height:100%; padding-inline:12px; max-width:210px; }
 .home-tab { min-width:98px; }
-.tab .close, .add, .collapse { color:var(--muted); width:23px; height:23px; padding:0; }
+.tab .close, .tabs > button { color:var(--muted); width:23px; height:23px; padding:0; }
 .close .lucide { width:14px; height:14px; }
-.add, .collapse { flex:none; margin:0 8px; width:27px; height:27px; }
-.collapse { margin-left:auto; }
+.tabs > button { flex:none; margin:0 8px; width:27px; height:27px; }
+.tabs .duplicate-tab { margin-left:0; }
+.tabs .collapse { margin-left:auto; }
 footer { grid-row:3; gap:8px; padding:0 13px; color:#9faebc; border-top:1px solid var(--line); font-size:12px; white-space:nowrap; }
 footer .divider { height:12px; width:1px; background:#39424b; margin:0 6px; }
 footer button { height:100%; padding:0 6px; }

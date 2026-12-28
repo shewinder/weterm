@@ -112,6 +112,11 @@ export const WeTermBridge = {
   copyFTPPassword: bind<[], void>("WeTermBridge.CopyFTPPassword", () => []),
   copyTerminalText: bind<[string], void>("WeTermBridge.CopyTerminalText", (text: string) => [text]),
   deleteCredential: bind<[string], void>("WeTermBridge.DeleteCredential", (id: string) => [id]),
+  /**
+   * DuplicateTab always dials a separate manual connection, even when the
+   * source is currently controlled by an Agent.
+   */
+  duplicateTab: bind<[string], string>("WeTermBridge.DuplicateTab", (id: string) => [id]),
   exchange: bind<[string, string, number], Delta>("WeTermBridge.Exchange", (id: string, input: string, since: number) => [id, input, since]),
   ftpAddresses: bind<[], Address[]>("WeTermBridge.FTPAddresses", () => []),
   ftpFiles: bind<[], File[]>("WeTermBridge.FTPFiles", () => []),
@@ -157,10 +162,7 @@ export const WeTermBridge = {
   smokePreview: bind<[string], void>("WeTermBridge.SmokePreview", (page: string) => [page]),
   /** SmokeScreen inspects the acknowledged snapshot, not the frontend buffer. */
   smokeScreen: bind<[string], Screen>("WeTermBridge.SmokeScreen", (id: string) => [id]),
-  /**
-   * SmokeTerminal opens a regular Telnet tab against a temporary echo peer.
-   * It never runs a shell, and closing the tab also closes the peer.
-   */
+  /** The initial tab and its duplicates each get an independent echo stream. */
   smokeTerminal: bind<[], string>("WeTermBridge.SmokeTerminal", () => []),
   startFTP: bind<[Config], void>("WeTermBridge.StartFTP", (c: Config) => [c]),
   stopFTP: bind<[], void>("WeTermBridge.StopFTP", () => []),

@@ -37,8 +37,7 @@ func (b *WeTermBridge) SmokePreview(ctx context.Context, page string) error {
 	return os.WriteFile(".desktop/"+page+".png", png, 0600)
 }
 
-// SmokeTerminal opens a regular Telnet tab against a temporary echo peer.
-// It never runs a shell, and closing the tab also closes the peer.
+// The initial tab and its duplicates each get an independent echo stream.
 func (b *WeTermBridge) SmokeTerminal(ctx context.Context) (string, error) {
 	if !b.smoke {
 		return "", os.ErrPermission
@@ -48,15 +47,24 @@ func (b *WeTermBridge) SmokeTerminal(ctx context.Context) (string, error) {
 		return "", err
 	}
 	opts := live.Options{Protocol: "telnet", Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, Encoding: "UTF-8", Enter: "CRLF"}
-	go func() {
-		c, err := l.Accept()
-		_ = l.Close()
-		if err != nil {
-			return
-		}
+	echo := func(c net.Conn) {
 		defer c.Close()
 		if _, err := io.WriteString(c, "Loopback terminal\r\n"); err == nil {
 			_, _ = io.Copy(c, c)
+		}
+	}
+	go func() {
+		for first := true; ; first = false {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				if first {
+					defer l.Close()
+				}
+				echo(c)
+			}()
 		}
 	}()
 	id, err := b.network.connect(ctx, opts, nil, nil)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -26,6 +27,7 @@ type networkTabs struct {
 type connection struct {
 	id, host, protocol string
 	port               int
+	duplicateOptions   []byte
 	agentTab           *sessionview.Tab
 	t                  *live.Terminal
 	screen             sessionview.Screen
@@ -67,6 +69,52 @@ func (b *WeTermBridge) ConnectManual(ctx context.Context, o live.Options) (strin
 	return b.network.connect(ctx, o, nil, b.mcpTabsChanged)
 }
 
+// Keep the dial parameters only for the lifetime of the tab. NoDefaultKeys
+// is internal to Go and deliberately excluded from the desktop Options JSON.
+type tabDial struct {
+	Options       live.Options
+	NoDefaultKeys bool
+}
+
+func protectTabDial(o live.Options) []byte {
+	raw, err := json.Marshal(tabDial{Options: o, NoDefaultKeys: o.NoDefaultKeys})
+	if err != nil {
+		return nil
+	}
+	defer clear(raw)
+	// Failure to cache credentials must not prevent the original connection.
+	encrypted, _ := protectCredential(raw, true)
+	return encrypted
+}
+
+// DuplicateTab always dials a separate manual connection, even when the
+// source is currently controlled by an Agent.
+func (b *WeTermBridge) DuplicateTab(ctx context.Context, id string) (string, error) {
+	n := &b.network
+	n.mu.Lock()
+	c := n.find(id)
+	if c == nil {
+		n.mu.Unlock()
+		return "", errors.New("标签已关闭")
+	}
+	encrypted := c.duplicateOptions
+	n.mu.Unlock()
+	if len(encrypted) == 0 {
+		return "", errors.New("无法复用此标签的连接参数")
+	}
+	raw, err := protectCredential(encrypted, false)
+	if err != nil {
+		return "", errors.New("无法读取临时连接参数")
+	}
+	defer clear(raw)
+	var dial tabDial
+	if err := json.Unmarshal(raw, &dial); err != nil {
+		return "", errors.New("临时连接参数无效")
+	}
+	dial.Options.NoDefaultKeys = dial.NoDefaultKeys
+	return n.connect(ctx, dial.Options, nil, b.mcpTabsChanged)
+}
+
 func (n *networkTabs) connect(ctx context.Context, o live.Options, owner *deviceAgent, changed func()) (string, error) {
 	n.mu.Lock()
 	if n.shuttingDown || n.notify == nil || (owner != nil && n.agents[owner.name] != owner) || (n.loopbackOnly && o.Host != "127.0.0.1") {
@@ -85,13 +133,13 @@ func (n *networkTabs) connectTab(ctx context.Context, o live.Options, id string,
 	if err != nil {
 		return "", err
 	}
+	c := &connection{id: id, t: t, host: o.Host, protocol: o.Protocol, port: o.Port, duplicateOptions: protectTabDial(o)}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.shuttingDown || ctx.Err() != nil || (owner != nil && n.agents[owner.name] != owner) {
 		t.Close()
 		return "", errors.New("desktop or client disconnected")
 	}
-	c := &connection{id: id, t: t, host: o.Host, protocol: o.Protocol, port: o.Port}
 	if owner != nil {
 		c.agentTab = &sessionview.Tab{ID: id, Host: o.Host, Protocol: o.Protocol, Port: o.Port,
 			Encoding: o.Encoding, Enter: o.Enter, Backspace: o.Backspace, TerminalType: o.TerminalType}

@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Terminal } from '@xterm/xterm'
 import {
-  Bot, ChevronRight, CircleAlert, FolderSync, History, House, Keyboard, Monitor,
+  Bot, ChevronRight, CircleAlert, CopyPlus, FolderSync, History, House, Keyboard, LoaderCircle, Monitor,
   PanelLeft, Plus, Search, Settings2, Star, TerminalSquare, X,
 } from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
@@ -10,7 +10,7 @@ import './style.css'
 import { events, WeTermBridge as bridge, type Tab } from './adapter'
 import { FtpPanel } from './FtpPanel'
 import { Connect } from './Connect'
-import { Sidebar, tabName, type Side, type TabMeta } from './Sidebar'
+import { Sidebar, TabLabel, copyTabMeta, type Side, type TabMeta } from './Sidebar'
 import { AgentPanel, Dialog, Finder, Settings, shortcuts, type Tool } from './Tools'
 import { TerminalPresets } from './TerminalPresets'
 import { addRecent, changeGroup, currentProfile, defaults, endpoint, label, loadLibrary, profile, putProfile, restoreWorkspace, serialize, storageKey, type Library, type Profile, type TerminalPreset } from './profiles'
@@ -39,6 +39,7 @@ function App() {
   const [unread, setUnread] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(true)
   const [connecting, setConnecting] = useState(false)
+  const [duplicating, setDuplicating] = useState(false)
   const [error, setError] = useState('')
   const [ready, setReady] = useState(false)
   const writable = useRef(false)
@@ -203,6 +204,20 @@ function App() {
     } catch (e) { setError(String(e)) }
     finally { setBusy(false) }
   }
+  async function duplicateTab() {
+    if (!active || busy || connecting || duplicating) return
+    setDuplicating(true); setError('')
+    const source = meta[active]
+    try {
+      const id = await bridge.duplicateTab(active)
+      setMeta(old => ({...old, [id]:copyTabMeta(active, source, old)}))
+      await refresh()
+      select(id)
+    } catch (e) {
+      setError(`复制标签失败：${String(e)}`)
+      terminals.get(active)?.focus()
+    } finally { setDuplicating(false) }
+  }
   async function closeTab(closeId: string) {
     if (busy) return
     setBusy(true); setError(''); setTool(undefined)
@@ -224,6 +239,10 @@ function App() {
       switch (e.key.toLowerCase()) {
         case 'k': setTool('search'); break
         case 'n': pick(); break
+        case 'd':
+          if (!e.shiftKey || !active) return
+          if (!e.repeat) void duplicateTab()
+          break
         case 'b': togglePanel(panel); break
         case 'tab': {
           const order = ['', ...ids]
@@ -280,11 +299,15 @@ function App() {
           <div className="tab" data-active={!active}><button ref={!active ? activeTab : null} className="home-tab" onClick={() => select('')}><House/>开始</button></div>
           {tabs.map(({id,managed}) => <div key={id} className="tab" data-active={active === id}>
             <button ref={active === id ? activeTab : null} disabled={busy} title={meta[id]?.profile ? endpoint(meta[id].profile!) : id} data-tab={id}
-              onClick={() => select(id)}>{managed ? <Bot/> : <TerminalSquare/>}<span>{tabName(id,meta[id])}</span>{unread.has(id) && <i className="dot"/>}</button>
+              onClick={() => select(id)}>{managed ? <Bot/> : <TerminalSquare/>}<TabLabel id={id} meta={meta[id]}/>{unread.has(id) && <i className="dot"/>}</button>
             <button className="close" aria-label={`关闭 ${id}`} disabled={busy} data-close={id} onClick={() => closeTab(id)}><X/></button>
           </div>)}
         </div>
         <button className="add" title="新建连接 (Ctrl+Shift+N)" aria-label="新建连接" disabled={busy || connecting} onClick={() => pick()}><Plus/></button>
+        {active && <button className="duplicate-tab" title="复制标签 (Ctrl+Shift+D)" aria-label="复制标签"
+          disabled={busy || connecting || duplicating} onClick={duplicateTab}>
+          {duplicating ? <LoaderCircle className="spin"/> : <CopyPlus/>}
+        </button>}
         <button className="collapse" title="切换侧栏 (Ctrl+Shift+B)" aria-label="切换侧栏" onClick={() => togglePanel(panel)}><PanelLeft/></button>
       </div>
       {current && !meta[active]?.offline &&

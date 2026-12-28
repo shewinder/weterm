@@ -72,11 +72,7 @@ func deviceFixtureWithKey(t *testing.T, protocol string, clientKey ssh.PublicKey
 	}
 	received := make(chan string, 8)
 	drop := make(chan struct{})
-	go func() {
-		c, e := l.Accept()
-		if e != nil {
-			return
-		}
+	serve := func(c net.Conn) {
 		defer c.Close()
 		c.SetDeadline(time.Now().Add(10 * time.Second))
 		finished := make(chan struct{})
@@ -123,6 +119,15 @@ func deviceFixtureWithKey(t *testing.T, protocol string, clientKey ssh.PublicKey
 			}
 			received <- string(buf[:n])
 			io.WriteString(rw, "确认完成\r\nready> ")
+		}
+	}
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go serve(c)
 		}
 	}()
 	return opts, received, drop

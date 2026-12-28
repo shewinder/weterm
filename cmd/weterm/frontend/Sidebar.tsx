@@ -5,8 +5,22 @@ import { WeTermBridge as bridge, type Tab } from './adapter'
 import { Dialog } from './Tools'
 
 export type Side = 'sessions' | 'favorites' | 'history'
-export type TabMeta = { profile?: Profile; offline?: boolean }
-export const tabName = (id: string, meta?: TabMeta) => meta?.profile ? label(meta.profile) : id
+export type TabMeta = { profile?: Profile; offline?: boolean; copy?: {base:string; number:number} }
+const tabBase = (id: string, meta?: TabMeta) => meta?.copy?.base ?? (meta?.profile ? label(meta.profile) : id)
+const tabName = (id: string, meta?: TabMeta) => meta?.copy ? `${meta.copy.base} (${meta.copy.number})` : tabBase(id,meta)
+
+// Assign once, not from tab order: closing a neighbor must not rename an open terminal.
+export function copyTabMeta(id: string, source: TabMeta | undefined, tabs: Record<string, TabMeta>): TabMeta {
+  const base = tabBase(id, source)
+  const used = new Set(Object.entries(tabs).map(([key, value]) => tabName(key, value)))
+  let number = 2
+  while (used.has(`${base} (${number})`)) number++
+  return {profile:source?.profile, copy:{base, number}}
+}
+
+export function TabLabel({id, meta}: {id:string; meta?:TabMeta}) {
+  return <><span>{tabBase(id,meta)}</span>{meta?.copy && <b className="tab-number"> ({meta.copy.number})</b>}</>
+}
 
 const titles = { sessions:'会话管理', favorites:'我的收藏', history:'最近连接' }
 const editTitles = {rename:'重命名会话', move:'移动到分组', create:'新建分组', group:'重命名分组', dissolve:'删除分组'}
@@ -45,7 +59,7 @@ export function Sidebar({ side, tabs, active, meta, unread, library, select, pic
   const items = (side === 'history' ? recent : saved).filter(p => matches(p, q) && (side !== 'favorites' || p.favorite))
   const live = tabs.filter(({ id }) => {
     const p = meta[id]?.profile
-    return p ? matches(p, q) : id.includes(q)
+    return tabName(id,meta[id]).toLowerCase().includes(q) || (p && matches(p, q))
   })
   const folders = new Map<string,Profile[]>()
   for (const g of [...groups,'']) folders.set(g,[])
@@ -133,7 +147,7 @@ export function Sidebar({ side, tabs, active, meta, unread, library, select, pic
         onKeyDown={e => {
           if (e.nativeEvent.isComposing || e.altKey || e.metaKey) return
           if (e.key==='Enter') quick(p)
-          else if (e.ctrlKey && e.key.toLowerCase()==='d') void duplicate(p)
+          else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase()==='d') void duplicate(p)
           else if (editable && e.key==='F2') startEdit({kind:'rename',item:p})
           else if (editable && e.key==='Delete') remove(p)
           else return
@@ -182,7 +196,7 @@ export function Sidebar({ side, tabs, active, meta, unread, library, select, pic
         <summary><ChevronDown/><Monitor/>当前会话<span>{live.length}</span></summary>
         {!live.length && <p>{q ? '无匹配会话' : '暂无活动会话'}</p>}
         {live.map(({id,managed}) => <button key={id} className="live-row" aria-current={id === active} title={tabName(id,meta[id])} onClick={() => select(id)}>
-          <i className={`led ${meta[id]?.offline ? 'offline' : managed ? 'agent' : ''}`}/><span>{tabName(id,meta[id])}</span>
+          <i className={`led ${meta[id]?.offline ? 'offline' : managed ? 'agent' : ''}`}/><TabLabel id={id} meta={meta[id]}/>
           {unread.has(id) ? <i className="dot"/> : <small>{meta[id]?.profile?.protocol.toUpperCase() || (managed ? 'MCP' : '')}</small>}
         </button>)}
       </details>}

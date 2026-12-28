@@ -6,7 +6,7 @@ import { endpoint, label, matches, parseTarget, type Preferences, type Profile }
 export type Tool = 'mcp' | 'settings' | 'presets' | 'shortcuts' | 'search' | 'delete'
 export const shortcuts = [
   ['搜索或快速连接', 'Ctrl+Shift+K'], ['新建连接', 'Ctrl+Shift+N'], ['显示或隐藏侧栏', 'Ctrl+Shift+B'],
-  ['切换标签', 'Ctrl+Tab'], ['查找终端输出', 'Ctrl+Shift+F'],
+  ['复制当前标签', 'Ctrl+Shift+D'], ['切换标签', 'Ctrl+Tab'], ['查找终端输出', 'Ctrl+Shift+F'],
   ['复制选区 / 无选区时中断', 'Ctrl+C'], ['仅复制选区', 'Ctrl+Shift+C'],
   ['粘贴', 'Ctrl+V / Ctrl+Shift+V'], ['终端菜单', 'Shift+右键'],
   ['侧栏连接 / 重命名', 'Enter / F2'], ['侧栏复制会话 / 删除', 'Ctrl+D / Delete'],
