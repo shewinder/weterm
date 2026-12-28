@@ -8,29 +8,46 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
+
+	"weterm.local/weterm/internal/live"
 )
 
 const maxWorkspaceBytes = 4 << 20
+const workspaceVersion = 2
 
 // Keep the on-disk model independent of live.Options: never persist password
 // or keyPassword, even if they arrive in an old WebView document.
 type workspaceProfile struct {
 	AgentSSHProfile
-	Protocol string `json:"protocol"`
-	Name     string `json:"name"`
-	Group    string `json:"group"`
-	Favorite bool   `json:"favorite"`
-	Encoding string `json:"encoding"`
-	Enter    string `json:"enter"`
+	Protocol        string   `json:"protocol"`
+	Name            string   `json:"name"`
+	Group           string   `json:"group"`
+	Favorite        bool     `json:"favorite"`
+	UserPrompts     []string `json:"userPrompts,omitempty"`
+	PasswordPrompts []string `json:"passwordPrompts,omitempty"`
+}
+
+type terminalProfile struct {
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	Protocol        string   `json:"protocol"`
+	Encoding        string   `json:"encoding"`
+	Enter           string   `json:"enter"`
+	Backspace       string   `json:"backspace"`
+	TerminalType    string   `json:"terminalType"`
+	UserPrompts     []string `json:"userPrompts,omitempty"`
+	PasswordPrompts []string `json:"passwordPrompts,omitempty"`
 }
 
 type workspaceDocument struct {
-	Version   int                `json:"version"`
-	Saved     []workspaceProfile `json:"saved"`
-	Recent    []workspaceProfile `json:"recent"`
-	Groups    []string           `json:"groups"`
-	Collapsed []string           `json:"collapsed"`
-	Prefs     struct {
+	Version          int                `json:"version"`
+	Saved            []workspaceProfile `json:"saved"`
+	Recent           []workspaceProfile `json:"recent"`
+	TerminalProfiles []terminalProfile  `json:"terminalProfiles,omitempty"`
+	Groups           []string           `json:"groups"`
+	Collapsed        []string           `json:"collapsed"`
+	Prefs            struct {
 		Font           int  `json:"font"`
 		RightClickMenu bool `json:"rightClickMenu"`
 	} `json:"prefs"`
@@ -39,7 +56,7 @@ type workspaceDocument struct {
 func parseWorkspace(data []byte) (workspaceDocument, error) {
 	var doc workspaceDocument
 	if len(data) > maxWorkspaceBytes || json.Unmarshal(data, &doc) != nil ||
-		doc.Version != 1 || doc.Saved == nil || doc.Recent == nil || len(doc.Recent) > 20 {
+		(doc.Version != 1 && doc.Version != workspaceVersion) || doc.Saved == nil || doc.Recent == nil || len(doc.Recent) > 20 {
 		return doc, errors.New("会话库文件无效或版本不支持，原文件已保留")
 	}
 	seen := map[string]bool{}
@@ -50,9 +67,53 @@ func parseWorkspace(data []byte) (workspaceDocument, error) {
 		}
 		seen[p.ID] = true
 	}
+	for _, entries := range [][]workspaceProfile{doc.Saved, doc.Recent} {
+		for i := range entries {
+			p := &entries[i]
+			if doc.Version == 1 {
+				// Older workspaces relied on the connection form to supply defaults.
+				if p.Encoding != "GBK" {
+					p.Encoding = "UTF-8"
+				}
+				if p.Enter != "CR" && p.Enter != "LF" && p.Enter != "CRLF" {
+					p.Enter = "CRLF"
+					if p.Protocol == "ssh" {
+						p.Enter = "CR"
+					}
+				}
+				if p.Backspace != "BS" {
+					p.Backspace = "DEL"
+				}
+				p.TerminalType = "vt100"
+			}
+			if err := (live.Options{Encoding: p.Encoding, Enter: p.Enter, Backspace: p.Backspace,
+				TerminalType: p.TerminalType, UserPrompts: p.UserPrompts, PasswordPrompts: p.PasswordPrompts}).ValidateTerminalSettings(); err != nil {
+				return doc, fmt.Errorf("会话终端设置无效：%w", err)
+			}
+		}
+	}
 	for i := range doc.Recent {
 		doc.Recent[i].Fingerprint = ""
 	}
+	presetIDs := map[string]bool{}
+	presetNames := map[string]bool{}
+	for _, p := range doc.TerminalProfiles {
+		name := strings.ToLower(strings.TrimSpace(p.Name))
+		isDefault := p.ID == "default" && name == "默认" && p.Protocol == "any"
+		if !credentialID.MatchString(p.ID) || presetIDs[p.ID] || name == "" || (!isDefault && (p.ID == "default" || name == "默认" || name == "自定义")) ||
+			presetNames[name] || utf8.RuneCountInString(p.Name) > 64 ||
+			(p.Protocol != "any" && p.Protocol != "ssh" && p.Protocol != "telnet") ||
+			p.Backspace == "" || p.TerminalType == "" {
+			return doc, errors.New("终端方案中存在无效或重复的配置")
+		}
+		presetIDs[p.ID] = true
+		presetNames[name] = true
+		if err := (live.Options{Encoding: p.Encoding, Enter: p.Enter, Backspace: p.Backspace,
+			TerminalType: p.TerminalType, UserPrompts: p.UserPrompts, PasswordPrompts: p.PasswordPrompts}).ValidateTerminalSettings(); err != nil {
+			return doc, fmt.Errorf("终端方案无效：%w", err)
+		}
+	}
+	doc.Version = workspaceVersion
 	return doc, nil
 }
 

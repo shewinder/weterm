@@ -62,8 +62,8 @@ func (n *networkTabs) peers() []string {
 }
 func (c *connection) tab() sessionview.Tab {
 	t := sessionview.Tab{ID: c.id}
-	if c.agentOpened {
-		t.Host, t.Protocol, t.Port = c.host, c.protocol, c.port
+	if c.agentTab != nil {
+		t = *c.agentTab
 	}
 	if g := c.grant; g != nil {
 		if g.agent != nil {

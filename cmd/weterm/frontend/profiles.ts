@@ -1,15 +1,54 @@
 import type { Options } from './adapter'
 
-export type Profile = Omit<Options, 'password'> & {
+export type TerminalSettings = Required<Pick<Options, 'encoding' | 'enter' | 'backspace' | 'terminalType' | 'userPrompts' | 'passwordPrompts'>>
+export type Profile = Omit<Options, 'password'> & TerminalSettings & {
   id: string
   name: string
   group: string
   favorite: boolean
 }
+export type TerminalPreset = TerminalSettings & {
+  id: string
+  name: string
+  protocol: 'any' | 'ssh' | 'telnet'
+}
 export type Preferences = { font: number; debug: boolean; rightClickMenu: boolean }
-export type Library = { saved: Profile[]; recent: Profile[]; groups: string[]; collapsed: string[]; prefs: Preferences }
+export type Library = { saved: Profile[]; recent: Profile[]; groups: string[]; collapsed: string[]; terminalProfiles: TerminalPreset[]; prefs: Preferences }
 export const storageKey = 'weterm:workspace:v1'
 export const defaults: Preferences = { font: 15, debug: false, rightClickMenu: false }
+
+export const defaultTerminalPreset = (): TerminalPreset => terminalPreset({
+  id: 'default', name: '默认', protocol: 'any', encoding: 'UTF-8', enter: 'CRLF',
+  backspace: 'DEL', terminalType: 'vt100',
+})
+
+function prompts(items: unknown): string[] {
+  if (!Array.isArray(items)) return []
+  return [...new Set(items.filter((s): s is string => typeof s === 'string').map(s => s.trim()).filter(Boolean))]
+}
+
+// Return only terminal behaviour. Applying a template must never replace account fields.
+export function terminalSettings(protocol: string, raw: Partial<TerminalSettings> = {}): TerminalSettings {
+  return {
+    encoding: raw.encoding === 'GBK' ? 'GBK' : 'UTF-8',
+    enter: raw.enter && ['CR','LF','CRLF'].includes(raw.enter) ? raw.enter : protocol === 'ssh' ? 'CR' : 'CRLF',
+    backspace: raw.backspace === 'BS' ? 'BS' : 'DEL',
+    terminalType: protocol !== 'telnet' && (raw.terminalType === 'xterm' || raw.terminalType === 'vt220') ? raw.terminalType : 'vt100',
+    userPrompts: protocol === 'ssh' ? [] : prompts(raw.userPrompts),
+    passwordPrompts: protocol === 'ssh' ? [] : prompts(raw.passwordPrompts),
+  }
+}
+
+export function promptError(settings: TerminalSettings) {
+  const {userPrompts, passwordPrompts} = settings
+  if (userPrompts.length > 12 || passwordPrompts.length > 12) return '每种登录提示最多 12 条'
+  const encoder = new TextEncoder()
+  if ([...userPrompts, ...passwordPrompts].some(s => encoder.encode(s).length > 80 || /\p{Cc}/u.test(s)))
+    return '每条登录提示最多 80 字节，不能包含控制字符'
+  if (userPrompts.some(u => passwordPrompts.some(p => u.toLowerCase() === p.toLowerCase())))
+    return '用户名和密码提示不能相同'
+  return ''
+}
 
 // Only explicitly named, non-secret fields can enter saved profiles or history.
 export function profile(raw: Partial<Profile> = {}): Profile {
@@ -20,11 +59,17 @@ export function profile(raw: Partial<Profile> = {}): Profile {
     id: str(raw.id), name: str(raw.name), group: str(raw.group) === '未分组' ? '' : str(raw.group), favorite: raw.favorite === true,
     host: str(raw.host), protocol: ssh ? 'ssh' : 'telnet',
     port: Number.isInteger(port) && port > 0 && port <= 65535 ? port : ssh ? 22 : 23,
-    encoding: raw.encoding === 'GBK' ? 'GBK' : 'UTF-8',
-    enter: raw.enter && ['CR','LF','CRLF'].includes(raw.enter) ? raw.enter : ssh ? 'CR' : 'CRLF',
-    backspace: raw.backspace === 'BS' ? 'BS' : 'DEL',
+    ...terminalSettings(ssh ? 'ssh' : 'telnet', raw),
     username: str(raw.username), fingerprint: ssh ? str(raw.fingerprint) : '',
     keyPath: ssh ? str(raw.keyPath) : '', keyPassword: '',
+  }
+}
+
+export function terminalPreset(raw: Partial<TerminalPreset>): TerminalPreset {
+  const protocol = raw.protocol === 'ssh' || raw.protocol === 'telnet' ? raw.protocol : 'any'
+  return {
+    id: typeof raw.id === 'string' ? raw.id : '', name: typeof raw.name === 'string' ? raw.name.trim() : '',
+    protocol, ...terminalSettings(protocol, raw),
   }
 }
 
@@ -74,13 +119,14 @@ export function addRecent(recent: Profile[], source: Profile) {
 
 export function serialize(lib: Library) {
   const { font, rightClickMenu } = lib.prefs
-  return JSON.stringify({ version:1, groups:lib.groups, collapsed:lib.collapsed,
+  return JSON.stringify({ version:2, groups:lib.groups, collapsed:lib.collapsed,
+    terminalProfiles: lib.terminalProfiles.map(terminalPreset),
     saved: lib.saved.map(profile), prefs: { font, rightClickMenu },
     recent: lib.recent.slice(0, 20).map(p => profile({ ...p, fingerprint: '' })) })
 }
 
 export function loadLibrary(raw: string | null): Library {
-  const data = raw === null ? {saved:[],recent:[]} : JSON.parse(raw)
+  const data = raw === null ? {saved:[],recent:[],terminalProfiles:[]} : JSON.parse(raw)
   if (!Array.isArray(data?.saved) || !Array.isArray(data.recent)) throw new Error('会话库格式错误')
   const saved: Profile[] = data.saved.map(profile)
   if (saved.some(p => !p.id || !p.host)) throw new Error('保存的会话缺少地址或标识')
@@ -88,6 +134,11 @@ export function loadLibrary(raw: string | null): Library {
   const { font } = data.prefs ?? {}
   return {
     saved, groups, collapsed: (data.collapsed ?? []).filter((g:string) => !g || groups.includes(g)),
+    terminalProfiles: (() => {
+      const stored = Array.isArray(data.terminalProfiles) ? data.terminalProfiles.map(terminalPreset) : []
+      return [stored.find((p: TerminalPreset) => p.id === 'default') ?? defaultTerminalPreset(),
+        ...stored.filter((p: TerminalPreset) => p.id && p.id !== 'default' && p.name)]
+    })(),
     recent: (data.recent ?? []).slice(0, 20).map(profile).map((p: Profile) => profile({ ...p, fingerprint: '' })),
     prefs: { ...defaults, rightClickMenu: data.prefs?.rightClickMenu === true,
       font: Number.isInteger(font) && font >= 11 && font <= 24 ? font : defaults.font },

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { ArrowRight, Bookmark, Check, ChevronDown, History, KeyRound, LoaderCircle, Server, SlidersHorizontal, Terminal, Trash2 } from 'lucide-react'
-import { endpoint, label, profile, sameLogin, type Profile } from './profiles'
+import { ArrowRight, Bookmark, Check, ChevronDown, History, KeyRound, LoaderCircle, Server, Settings2, SlidersHorizontal, Terminal, Trash2 } from 'lucide-react'
+import { defaultTerminalPreset, endpoint, label, profile, promptError, sameLogin, terminalSettings, type Profile, type TerminalPreset } from './profiles'
+import { TerminalFields } from './TerminalPresets'
 import { NetworkArt } from './NetworkArt'
 import { WeTermBridge as bridge } from './adapter'
 
@@ -8,6 +9,8 @@ type Props = {
   initial: Profile
   recent: Profile[]
   groups: string[]
+  terminalProfiles: TerminalPreset[]
+  managePresets: () => void
   busy: boolean
   connect: (item: Profile, password: string) => Promise<void>
   save: (item: Profile) => Promise<boolean>
@@ -16,10 +19,15 @@ type Props = {
   clear: () => void
 }
 
-export function Connect({ initial, recent, groups, busy, connect, save, pick, quick, clear }: Props) {
-  const [draft, setDraft] = useState(initial)
+export function Connect({ initial, recent, groups, terminalProfiles, managePresets, busy, connect, save, pick, quick, clear }: Props) {
+  const [draft, setDraft] = useState(() => {
+    if (initial.host) return initial
+    const preset = terminalProfiles.find(p => p.id === 'default') ?? defaultTerminalPreset()
+    return profile({...initial, ...terminalSettings(initial.protocol, preset)})
+  })
   const [port, setPort] = useState(String(initial.port))
   const [details, setDetails] = useState(!!initial.id || !!initial.group)
+  const [terminalEditing, setTerminalEditing] = useState(false)
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
   const [password, setPassword] = useState('')
@@ -31,6 +39,12 @@ export function Connect({ initial, recent, groups, busy, connect, save, pick, qu
   const [loading, setLoading] = useState(!!credentialID)
   const [saving, setSaving] = useState(false)
   const ssh = draft.protocol === 'ssh'
+  const presets = terminalProfiles.filter(p => p.protocol === 'any' || p.protocol === draft.protocol)
+  // The selection is local to this form. Replacing a template never updates a draft.
+  const [chosen,setChosen] = useState<TerminalPreset>()
+  const current = JSON.stringify(terminalSettings(draft.protocol, draft))
+  const matches = (p: TerminalPreset) => JSON.stringify(terminalSettings(draft.protocol, p)) === current
+  const selected = terminalEditing ? undefined : chosen && presets.includes(chosen) && matches(chosen) ? chosen : presets.find(matches)
   useEffect(() => {
     setDraft(p => ({...p, name:initial.name}))
   }, [initial.name])
@@ -56,15 +70,21 @@ export function Connect({ initial, recent, groups, busy, connect, save, pick, qu
   }
   function protocol(next: 'telnet' | 'ssh') {
     if (next === draft.protocol) return
-    const preset = profile({ protocol: next })
-    change({ protocol: next, enter: preset.enter, username: '', fingerprint: '', keyPath: '', keyPassword: '' })
-    setPort(String(preset.port))
+    const defaults = profile({ protocol: next })
+    const shared = selected?.protocol === 'any' ? selected : undefined
+    const settings = terminalSettings(next, selected ? shared : {encoding:draft.encoding, backspace:draft.backspace})
+    setChosen(shared)
+    setTerminalEditing(false)
+    change({ ...settings, protocol: next, port:defaults.port, username: '', fingerprint: '', keyPath: '', keyPassword: '' })
+    setPort(String(defaults.port))
   }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (busy || loading || saving) return
     const form = e.currentTarget
     const item = profile({ ...draft, port: Number(port) })
+    const invalid = promptError(item)
+    if (invalid) { setTerminalEditing(true); setError(invalid); return }
     if (!item.host || /[\s@\/\\\[\]]/.test(item.host) || item.host.split(':').length === 2) {
       setError('请输入有效的主机名或 IP 地址，端口请单独填写。')
       return
@@ -127,13 +147,31 @@ export function Connect({ initial, recent, groups, busy, connect, save, pick, qu
               onChange={e => { setPassword(e.target.value); setHasSavedPassword(false); setSaved(false) }}/></label>
           </div>
           <label className="save-password"><input type="checkbox" checked={savePassword} onChange={e => { setSavePassword(e.target.checked); setSaved(false) }}/>记住密码{hasSavedPassword && savePassword && <span>已保存</span>}</label>
-          <button type="button" className="advanced" aria-expanded={details} onClick={() => setDetails(!details)}>
-            <SlidersHorizontal/>更多设置 <span>{draft.encoding} · {draft.enter}</span><ChevronDown/>
-          </button>
+          <div className="terminal-options">
+            <button type="button" className="advanced" aria-expanded={details} onClick={() => setDetails(!details)}>
+              <SlidersHorizontal/>更多设置<ChevronDown/>
+            </button>
+            <div className="preset-picker">
+              <label>终端方案<select aria-label="终端方案" value={selected?.id ?? ':custom'} onChange={e => {
+                const preset = presets.find(p => p.id === e.target.value)
+                setTerminalEditing(!preset)
+                if (!preset) return
+                setChosen(preset)
+                change(terminalSettings(draft.protocol, preset))
+              }}>
+                {presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                <option value=":custom">自定义</option>
+              </select></label>
+              {!selected && <button type="button" className="toggle-custom" aria-expanded={terminalEditing}
+                aria-label="自定义终端参数" title={terminalEditing ? '收起终端参数' : '展开终端参数'}
+                onClick={() => setTerminalEditing(!terminalEditing)}><ChevronDown/></button>}
+              <button type="button" className="manage-presets" aria-label="管理终端方案" title="管理终端方案" onClick={managePresets}><Settings2/></button>
+            </div>
+          </div>
+          {terminalEditing && <div className="field-pair terminal-parameter-grid">
+            <TerminalFields value={draft} change={patch => { setChosen(undefined); change(patch) }}/>
+          </div>}
           {details && <div className="field-pair">
-            <label>字符编码<select value={draft.encoding} onChange={e => change({ encoding:e.target.value })}><option>UTF-8</option><option>GBK</option></select></label>
-            <label>回车方式<select value={draft.enter} onChange={e => change({ enter:e.target.value })}><option>CRLF</option><option>CR</option><option>LF</option></select></label>
-            <label>退格方式<select aria-label="退格方式" value={draft.backspace} onChange={e => change({backspace:e.target.value})}><option value="DEL">DEL</option><option value="BS">BS</option></select></label>
             <label>会话名称<input name="name" value={draft.name} placeholder="默认使用主机地址" maxLength={64} onChange={e => change({name:e.target.value})}/></label>
             <label>分组<input name="group" value={draft.group} list="groups" placeholder="未分组" maxLength={40} onChange={e => change({group:e.target.value})}/></label>
             {ssh && <><label>私钥文件<input name="keyPath" value={draft.keyPath} placeholder="默认私钥" spellCheck={false} onChange={e => change({keyPath:e.target.value})}/></label>

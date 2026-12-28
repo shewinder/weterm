@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { ArrowRight, Search, X } from 'lucide-react'
 import { endpoint, label, matches, parseTarget, type Preferences, type Profile } from './profiles'
 
-export type Tool = 'mcp' | 'settings' | 'shortcuts' | 'search' | 'delete'
+export type Tool = 'mcp' | 'settings' | 'presets' | 'shortcuts' | 'search' | 'delete'
 export const shortcuts = [
   ['搜索或快速连接', 'Ctrl+Shift+K'], ['新建连接', 'Ctrl+Shift+N'], ['显示或隐藏侧栏', 'Ctrl+Shift+B'],
   ['切换标签', 'Ctrl+Tab'], ['查找终端输出', 'Ctrl+Shift+F'],
@@ -29,8 +29,9 @@ export function Dialog({ title, close, children }: {title: string; close: () => 
   </dialog>
 }
 
-export function Settings({ prefs, update }: {prefs: Preferences; update: (p: Preferences) => void}) {
+export function Settings({ prefs, update, manage }: {prefs: Preferences; update: (p: Preferences) => void; manage: () => void}) {
   return <div className="settings">
+    <button className="secondary" onClick={manage}>管理终端方案</button>
     <label>终端右键<select value={prefs.rightClickMenu ? 'menu' : 'quick'} onChange={e => update({...prefs,rightClickMenu:e.target.value === 'menu'})}>
       <option value="quick">有选区复制，否则粘贴</option><option value="menu">显示菜单</option>
     </select></label>

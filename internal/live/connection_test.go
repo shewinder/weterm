@@ -131,10 +131,16 @@ func TestBackspaceWireByte(t *testing.T) {
 }
 
 func TestSSHLoopback(t *testing.T) {
-	for _, match := range []bool{true, false} {
-		t.Run(strconv.FormatBool(match), func(t *testing.T) {
+	for _, tc := range []struct {
+		term, want string
+		match      bool
+	}{
+		{"", "vt100", true}, {"xterm", "xterm", true}, {"vt220", "vt220", true}, {"", "", false},
+	} {
+		t.Run(tc.want+"-"+strconv.FormatBool(tc.match), func(t *testing.T) {
 			l, o := fixture(t)
 			o.Protocol = "ssh"
+			o.TerminalType = tc.term
 			o.Enter = "CR"
 			o.Encoding = "UTF-8"
 			o.Username = "fixture"
@@ -148,7 +154,7 @@ func TestSSHLoopback(t *testing.T) {
 				t.Fatal(err)
 			}
 			o.Fingerprint = ssh.FingerprintSHA256(signer.PublicKey())
-			if !match {
+			if !tc.match {
 				o.Fingerprint = "SHA256:" + strings.Repeat("A", 43)
 			}
 			var auth atomic.Bool
@@ -186,8 +192,13 @@ func TestSSHLoopback(t *testing.T) {
 				for r := range requests {
 					switch r.Type {
 					case "pty-req":
-						pty = true
-						r.Reply(true, nil)
+						var request struct {
+							Term                      string
+							Cols, Rows, Width, Height uint32
+							Modes                     string
+						}
+						pty = ssh.Unmarshal(r.Payload, &request) == nil && request.Term == tc.want
+						r.Reply(pty, nil)
 					case "shell":
 						r.Reply(pty, nil)
 						ch.Write([]byte("ready> "))
@@ -207,7 +218,7 @@ func TestSSHLoopback(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 			defer cancel()
 			tr, err := Connect(ctx, o, func() {})
-			if !match {
+			if !tc.match {
 				if err == nil || auth.Load() || (!strings.Contains(err.Error(), "主机密钥已变化") && !strings.Contains(err.Error(), "指纹不匹配")) {
 					t.Fatal("expected pin rejection before password", err)
 				}

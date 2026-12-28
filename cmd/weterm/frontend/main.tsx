@@ -12,11 +12,12 @@ import { FtpPanel } from './FtpPanel'
 import { Connect } from './Connect'
 import { Sidebar, tabName, type Side, type TabMeta } from './Sidebar'
 import { AgentPanel, Dialog, Finder, Settings, shortcuts, type Tool } from './Tools'
-import { addRecent, changeGroup, currentProfile, defaults, endpoint, label, loadLibrary, profile, putProfile, restoreWorkspace, serialize, storageKey, type Library, type Profile } from './profiles'
+import { TerminalPresets } from './TerminalPresets'
+import { addRecent, changeGroup, currentProfile, defaults, endpoint, label, loadLibrary, profile, putProfile, restoreWorkspace, serialize, storageKey, type Library, type Profile, type TerminalPreset } from './profiles'
 
 const TerminalPane = lazy(() => import('./TerminalPane'))
 const rail = [ ['sessions','会话管理',Monitor], ['favorites','我的收藏',Star], ['history','最近连接',History] ] as const
-const titles = { settings:'工作区设置', shortcuts:'键盘快捷键', mcp:'MCP 客户端', search:'搜索或快速连接', delete:'删除已保存的会话' }
+const titles = { settings:'工作区设置', presets:'终端方案', shortcuts:'键盘快捷键', mcp:'MCP 客户端', search:'搜索或快速连接', delete:'删除已保存的会话' }
 
 function App() {
   const [peers, setPeers] = useState<string[]>([])
@@ -49,7 +50,7 @@ function App() {
   const active = selected === 'home' ? '' : ids.includes(selected) ? selected : ids[0] ?? ''
   const current = tabs.find(t => t.id === active)
   const peer = peers.includes(target) ? target : ''
-  const { saved, recent, prefs } = library
+  const { saved, recent, prefs, terminalProfiles } = library
 
   const refresh = useCallback(async () => {
     const request = ++generation.current
@@ -61,9 +62,9 @@ function App() {
     const live = new Set(next.map(tab => tab.id))
     setMeta(old => {
       const updated: Record<string, TabMeta> = {}
-      for (const {id,host,protocol,port} of next) {
+      for (const {id,host,protocol,port,encoding,enter,backspace,terminalType} of next) {
         if (old[id]) updated[id] = old[id]
-        if (host && !updated[id]?.profile) updated[id] = {...updated[id], profile:profile({host,protocol,port})}
+        if (host && !updated[id]?.profile) updated[id] = {...updated[id], profile:profile({host,protocol,port,encoding,enter,backspace,terminalType})}
       }
       return updated
     })
@@ -135,6 +136,10 @@ function App() {
     setDraft(p)
     return true
   }
+  async function saveTerminalPreset(preset: TerminalPreset) {
+    return store(lib => ({...lib, terminalProfiles: lib.terminalProfiles.some(p => p.id === preset.id)
+      ? lib.terminalProfiles.map(p => p.id === preset.id ? preset : p) : [...lib.terminalProfiles, preset]}))
+  }
   async function deleteSaved(p: Profile) {
     if (!await store(lib => ({...lib, saved:lib.saved.filter(s => s.id !== p.id),
       recent:lib.recent.map(r => r.id === p.id ? {...r,id:''} : r)}))) return
@@ -164,8 +169,8 @@ function App() {
     if (connecting) return
     setConnecting(true); setError('')
     try {
-      const {host,port,protocol,enter,backspace,encoding,username,fingerprint,keyPath,keyPassword} = item
-      const id = await bridge.connectManual({host,port,protocol,enter,backspace,encoding,username,fingerprint,keyPath,keyPassword,password})
+      const {host,port,protocol,enter,backspace,encoding,username,fingerprint,keyPath,keyPassword,terminalType,userPrompts,passwordPrompts} = item
+      const id = await bridge.connectManual({host,port,protocol,enter,backspace,encoding,username,fingerprint,keyPath,keyPassword,password,terminalType,userPrompts,passwordPrompts})
       setMeta(old => ({...old, [id]:{profile:profile(item)}}))
       await refresh(); select(id)
       await store(lib => ({...lib, recent:addRecent(lib.recent,item)}))
@@ -301,7 +306,8 @@ function App() {
       {error && <div role="alert"><CircleAlert/>{error}<button title="关闭提示" onClick={() => setError('')}><X/></button></div>}
       <div className="workspace">
         {!active && ready && <Connect initial={draft} key={formKey} recent={recent} clear={clearHistory} busy={connecting}
-          groups={library.groups} pick={pick} quick={quick} connect={connect} save={saveForm}/>}
+          groups={library.groups} terminalProfiles={terminalProfiles} managePresets={() => setTool('presets')}
+          pick={pick} quick={quick} connect={connect} save={saveForm}/>}
         <Suspense fallback={<small>正在加载终端…</small>}>
           {tabs.map(({id, managed, paused, offered}) => <TerminalPane paused={paused} offered={offered} key={id} id={id} active={id === active} managed={managed}
             terminals={terminals} markUnread={markUnread} debug={prefs.debug} font={prefs.font} rightClickMenu={prefs.rightClickMenu} markOffline={markOffline}/>)}
@@ -321,7 +327,9 @@ function App() {
     </footer>
     {tool && <Dialog title={titles[tool]} close={() => setTool(undefined)}>
       {tool === 'search' && <Finder items={[...saved,...recent]} pick={pick} quick={quick}/>}
-      {tool === 'settings' && <Settings prefs={prefs} update={p => store(lib => ({...lib,prefs:p}))}/>}
+      {tool === 'settings' && <Settings prefs={prefs} update={p => store(lib => ({...lib,prefs:p}))} manage={() => setTool('presets')}/>}
+      {tool === 'presets' && <TerminalPresets items={terminalProfiles} save={saveTerminalPreset}
+        remove={id => store(lib => ({...lib,terminalProfiles:lib.terminalProfiles.filter(p => p.id !== id)}))}/>}
       {tool === 'shortcuts' && shortcuts.map(([name,key]) => <div className="shortcut" key={name}>{name}<kbd>{key}</kbd></div>)}
       {tool === 'mcp' && <AgentPanel onReady={setMcpReady} ready={mcpReady} peers={peers}/>}
       {tool === 'delete' && deleting && <><p>删除「{label(deleting)}」的本地配置？已打开的终端不受影响。</p>

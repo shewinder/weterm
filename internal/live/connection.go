@@ -24,18 +24,21 @@ import (
 )
 
 type Options struct {
-	Host          string `json:"host"`
-	Port          int    `json:"port"`
-	Protocol      string `json:"protocol"`
-	Encoding      string `json:"encoding"`
-	Enter         string `json:"enter"`
-	Backspace     string `json:"backspace"`
-	Username      string `json:"username"`
-	Password      string `json:"password"`
-	Fingerprint   string `json:"fingerprint"`
-	KeyPath       string `json:"keyPath"`
-	KeyPassword   string `json:"keyPassword"`
-	NoDefaultKeys bool   `json:"-"`
+	Host            string   `json:"host"`
+	Port            int      `json:"port"`
+	Protocol        string   `json:"protocol"`
+	Encoding        string   `json:"encoding"`
+	Enter           string   `json:"enter"`
+	Backspace       string   `json:"backspace"`
+	TerminalType    string   `json:"terminalType"`
+	UserPrompts     []string `json:"userPrompts,omitempty"`
+	PasswordPrompts []string `json:"passwordPrompts,omitempty"`
+	Username        string   `json:"username"`
+	Password        string   `json:"password"`
+	Fingerprint     string   `json:"fingerprint"`
+	KeyPath         string   `json:"keyPath"`
+	KeyPassword     string   `json:"keyPassword"`
+	NoDefaultKeys   bool     `json:"-"`
 }
 type Terminal struct {
 	conn      net.Conn
@@ -101,14 +104,8 @@ func (o Options) validate() error {
 	if o.Host == "" || strings.ContainsAny(o.Host, "/\\@[]") || strings.IndexFunc(o.Host, unicode.IsSpace) >= 0 || o.Port < 1 || o.Port > 65535 {
 		return errors.New("请检查主机名和端口（IPv6 不加方括号）")
 	}
-	if o.Encoding != "UTF-8" && o.Encoding != "GBK" {
-		return errors.New("unsupported encoding")
-	}
-	if o.Backspace != "" && o.Backspace != "DEL" && o.Backspace != "BS" {
-		return errors.New("unsupported backspace key")
-	}
-	if o.Enter != "CRLF" && o.Enter != "CR" && o.Enter != "LF" {
-		return errors.New("invalid line ending")
+	if err := o.ValidateTerminalSettings(); err != nil {
+		return err
 	}
 	switch o.Protocol {
 	case "telnet":
@@ -124,6 +121,36 @@ func (o Options) validate() error {
 		}
 	default:
 		return errors.New("unsupported protocol")
+	}
+	return nil
+}
+
+// ValidateTerminalSettings also validates stored templates before they are applied.
+func (o Options) ValidateTerminalSettings() error {
+	switch {
+	case o.Encoding != "UTF-8" && o.Encoding != "GBK":
+		return errors.New("无效的字符编码")
+	case o.Enter != "CRLF" && o.Enter != "CR" && o.Enter != "LF":
+		return errors.New("无效的回车方式")
+	case o.Backspace != "" && o.Backspace != "DEL" && o.Backspace != "BS":
+		return errors.New("无效的退格方式")
+	case o.TerminalType != "" && o.TerminalType != "vt100" && o.TerminalType != "xterm" && o.TerminalType != "vt220":
+		return errors.New("无效的 SSH 终端类型")
+	}
+	for _, prompts := range [][]string{o.UserPrompts, o.PasswordPrompts} {
+		if len(prompts) > 12 {
+			return errors.New("每种登录提示最多 12 条")
+		}
+		for _, prompt := range prompts {
+			if strings.TrimSpace(prompt) == "" || len(prompt) > 80 || strings.IndexFunc(prompt, unicode.IsControl) >= 0 {
+				return errors.New("每条登录提示须为不超过 80 字节的非空单行文本")
+			}
+		}
+	}
+	for _, prompt := range o.UserPrompts {
+		if matchesPrompt(strings.TrimSpace(prompt), o.PasswordPrompts) {
+			return errors.New("用户名和密码提示不能相同")
+		}
 	}
 	return nil
 }
@@ -171,7 +198,7 @@ func Connect(ctx context.Context, o Options, notify func()) (*Terminal, error) {
 		t.reader = &tnReader{t}
 		if o.Username != "" || o.Password != "" {
 			t.mu.Lock()
-			t.login = &telnetLogin{user: o.Username, password: o.Password}
+			t.login = &telnetLogin{user: o.Username, password: o.Password, userPrompts: o.UserPrompts, passwordPrompts: o.PasswordPrompts}
 			t.login.timer = time.AfterFunc(30*time.Second, t.CancelLogin)
 			t.mu.Unlock()
 		}
@@ -245,7 +272,11 @@ func (t *Terminal) startSSH(addr string, o Options) error {
 	s.Stdout = w
 	s.Stderr = w
 	t.reader = r
-	if err = s.RequestPty("vt100", 24, 80, ssh.TerminalModes{}); err != nil {
+	terminalType := o.TerminalType
+	if terminalType == "" {
+		terminalType = "vt100"
+	}
+	if err = s.RequestPty(terminalType, 24, 80, ssh.TerminalModes{}); err != nil {
 		return err
 	}
 	if err = s.Shell(); err != nil {

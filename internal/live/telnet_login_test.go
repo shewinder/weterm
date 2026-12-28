@@ -10,9 +10,15 @@ import (
 
 func loginFixture(t *testing.T, username, password string) (*Terminal, net.Conn) {
 	t.Helper()
+	return loginWithPrompts(t, username, password, nil, nil)
+}
+
+func loginWithPrompts(t *testing.T, username, password string, users, passwords []string) (*Terminal, net.Conn) {
+	t.Helper()
 	l, o := fixture(t)
 	o.Encoding, o.Enter = "UTF-8", "CR"
 	o.Username, o.Password = username, password
+	o.UserPrompts, o.PasswordPrompts = users, passwords
 	tr, err := Connect(t.Context(), o, func() {})
 	if err != nil {
 		t.Fatal(err)
@@ -26,6 +32,35 @@ func loginFixture(t *testing.T, username, password string) (*Terminal, net.Conn)
 	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
 	go tr.Run()
 	return tr, c
+}
+
+func TestCustomTelnetPrompts(t *testing.T) {
+	tr, c := loginWithPrompts(t, "fixture", "test-only", []string{"Account:", "Account ID:"}, []string{"Access [PIN]:"})
+	expect := func(want string) {
+		t.Helper()
+		got := make([]byte, len(want))
+		if _, err := io.ReadFull(c, got); err != nil || string(got) != want {
+			t.Fatalf("custom login response %q, want %q: %v", got, want, err)
+		}
+	}
+	_, _ = io.WriteString(c, "Welcome\r\n\x1b[32mACCOUNT ")
+	await(t, tr, "ACCOUNT")
+	_, _ = io.WriteString(c, "ID:\x1b[0m ")
+	expect("fixture\r")
+	_, _ = io.WriteString(c, "\r\nAccess P:\r\nAccess [")
+	await(t, tr, "Access [")
+	_, _ = io.WriteString(c, "PIN]: ")
+	expect("test-only\r")
+	_, _ = io.WriteString(c, "\r\nAccess [PIN]:")
+	await(t, tr, "Access [PIN]:")
+	if _, err := tr.Exchange("manual\r", 0); err != nil {
+		t.Fatal(err)
+	}
+	expect("manual\r")
+	l := telnetLogin{user: "fixture", userPrompts: []string{"Account:"}}
+	if reply, _ := l.next("Username:"); reply != "fixture" {
+		t.Fatal("custom prompts replaced built-in prompts")
+	}
 }
 
 func TestTelnetSavedLogin(t *testing.T) {

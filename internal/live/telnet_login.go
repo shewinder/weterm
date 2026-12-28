@@ -9,10 +9,20 @@ import (
 // Only the initial login exchange is eligible. Never retry a rejected login
 // or respond to later prompts (e.g. changing a password or entering a mode).
 type telnetLogin struct {
-	user, password string
-	tail           string
-	echo           string
-	timer          *time.Timer
+	user, password               string
+	userPrompts, passwordPrompts []string
+	tail                         string
+	echo                         string
+	timer                        *time.Timer
+}
+
+func matchesPrompt(line string, custom []string) bool {
+	for _, prompt := range custom {
+		if strings.EqualFold(line, strings.TrimSpace(prompt)) {
+			return true
+		}
+	}
+	return false
 }
 
 var (
@@ -38,13 +48,14 @@ func (l *telnetLogin) next(output string) (reply string, done bool) {
 	if ended {
 		l.tail = ""
 	}
+	isPassword := passwordPrompt.MatchString(line)
 	switch {
 	case strings.HasPrefix(strings.ToLower(line), "last login:"):
 		return "", true
-	case userPrompt.MatchString(line):
+	case userPrompt.MatchString(line) || (!isPassword && matchesPrompt(line, l.userPrompts)):
 		reply, l.user, l.tail = l.user, "", ""
 		return reply, reply == "" || l.password == ""
-	case passwordPrompt.MatchString(line):
+	case isPassword || matchesPrompt(line, l.passwordPrompts):
 		if l.user != "" {
 			return "", true
 		}

@@ -43,6 +43,9 @@ export interface Options {
   encoding: string;
   enter: string;
   backspace: string;
+  terminalType: string;
+  userPrompts?: string[];
+  passwordPrompts?: string[];
   username: string;
   password: string;
   fingerprint: string;
@@ -76,6 +79,10 @@ export interface Tab {
   host: string;
   protocol: string;
   port: number;
+  encoding: string;
+  enter: string;
+  backspace: string;
+  terminalType: string;
   peer: string;
   offered: boolean;
   paused: boolean;

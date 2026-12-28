@@ -21,9 +21,74 @@ function click(selector: string) {
 }
 
 function input(selector: string, value: string) {
-  const field = document.querySelector<HTMLInputElement>(selector)!
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field,value)
+  const field = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field,value)
   field.dispatchEvent(new Event('input', {bubbles:true}))
+}
+
+function choose(selector: string, value: string) {
+  const field = document.querySelector<HTMLSelectElement>(selector)
+  if (!field) throw new Error(`Missing select: ${selector}`)
+  field.value = value
+  check(field.value === value, 'Missing option: '+value)
+  field.dispatchEvent(new Event('change', {bubbles:true}))
+}
+
+const preset = 'select[aria-label="终端方案"]'
+const terminalGrid = '.connection-form .terminal-parameter-grid'
+async function customize() {
+  await wait('terminal selector enabled', () => !!document.querySelector(preset+':enabled'))
+  if (document.querySelector<HTMLSelectElement>(preset)!.value !== ':custom') choose(preset, ':custom')
+  else if (!document.querySelector(terminalGrid)) click('.toggle-custom')
+  await wait('custom terminal fields', () => !!document.querySelector(terminalGrid))
+}
+
+async function presetSmoke() {
+  const exists = (selector:string) => !!document.querySelector(selector)
+  const edit = '.preset-editor '
+  click('[aria-label="设置"]')
+  await wait('settings', () => exists('.settings button'))
+  click('.settings button')
+  await wait('terminal presets', () => exists('.preset-list > button'))
+  click('.preset-list > button')
+  await wait('new preset', () => exists('[name=presetName]'))
+  input('[name=presetName]','Edge')
+  choose(edit+'[name=encoding]','GBK')
+  choose(edit+'[name=backspace]','BS')
+  choose(edit+'[name=enter]','LF')
+  input(edit+'[name=userPrompts]', 'Account:\nAccount ID:')
+  input(edit+'[name=passwordPrompts]', 'PIN:')
+  click(edit+'.primary')
+  await wait('saved preset', () => exists('[aria-label="复制 Edge"]'))
+  click('[aria-label="复制 Edge"]')
+  await wait('copy preset', () => exists('[name=presetName]'))
+  input('[name=presetName]', 'Shared')
+  choose(edit+'[name=scope]','any')
+  await wait('shared settings', () => exists(edit+'[name=terminalType]'))
+  choose(edit+'[name=terminalType]','vt220')
+  click(edit+'.primary')
+  await wait('saved copy', () => exists('[aria-label="编辑 Shared"]'))
+  click('[aria-label="编辑 默认"]')
+  await wait('edit default preset', () => exists('.preset-editor'))
+  choose(edit+'[name=enter]','CR')
+  click(edit+'.primary')
+  await wait('saved default preset', () => exists('[aria-label="编辑 默认"]') && document.querySelector('.preset-list')?.textContent?.includes('Telnet / SSH · UTF-8 · CR · DEL') === true)
+  click('dialog h3 button')
+  await wait('return to form', () => !exists('dialog[open]'))
+  const options = document.querySelector<HTMLSelectElement>(preset)!.options
+  check([...options].some(o => o.text === '默认') && [...options].some(o => o.text === 'Edge'), 'Missing Telnet templates')
+  choose(preset, [...options].find(o => o.text === 'Shared')!.value)
+  click('.protocol button:last-child')
+  await wait('SSH template filter', () => options.length === 3 && options[1].text === 'Shared' && options[2].text === '自定义')
+  check(!exists(terminalGrid), 'Named preset exposed terminal fields')
+  await customize()
+  await wait('SSH template applied', () => document.querySelector<HTMLSelectElement>('[name=terminalType]')?.value === 'vt220')
+  choose(preset, 'default')
+  await wait('default hides terminal fields', () => !exists(terminalGrid))
+  await customize()
+  await wait('editable SSH default', () => document.querySelector<HTMLSelectElement>('[name=enter]')?.value === 'CR')
+  click('.add')
+  await wait('reset after template test', () => exists('.advanced[aria-expanded=false]') && exists('.protocol button:first-child[aria-pressed=true]'))
 }
 
 async function workspaceSmoke() {
@@ -32,12 +97,16 @@ async function workspaceSmoke() {
   check(!document.querySelector('.control, article'), 'Terminal UI leaked into start page')
   await bridge.smokePreview('start')
   click('.advanced')
-  await wait('backspace setting', () => !!document.querySelector('[aria-label="退格方式"]'))
+  await wait('advanced options', () => !!document.querySelector('[name=group]'))
+  check(!document.querySelector('[name=backspace], .login-prompts'), 'Advanced options duplicated the preset fields')
+  await customize()
   const backspace = document.querySelector<HTMLSelectElement>('[aria-label="退格方式"]')!
   check(backspace.value === 'DEL', 'Backspace default changed')
   backspace.value = 'BS'
   backspace.dispatchEvent(new Event('change', {bubbles:true}))
   await wait('backspace override', () => document.querySelector<HTMLSelectElement>('[aria-label="退格方式"]')?.value === 'BS')
+  click('.toggle-custom')
+  await wait('custom parameters collapsed', () => !document.querySelector(terminalGrid))
   click('.advanced')
   click('.mcp-tool')
   const access = await bridge.getAgentAccess()
@@ -63,6 +132,9 @@ async function workspaceSmoke() {
   input('[name=password]', 'smoke-not-a-real-password')
   click('.advanced')
   await wait('profile settings', () => !!document.querySelector('[name=group]'))
+  await customize()
+  choose('[aria-label="退格方式"]','BS')
+  await wait('profile backspace edit', () => document.querySelector<HTMLSelectElement>('[aria-label="退格方式"]')?.value === 'BS')
   input('[name=group]', 'Office')
   input('[name=name]', 'Test edge')
   await wait('profile entry', () => document.querySelector<HTMLInputElement>('[name=name]')?.value === 'Test edge')
@@ -79,6 +151,8 @@ async function workspaceSmoke() {
   await wait('favorites panel', () => document.querySelector('h2')?.textContent === '我的收藏')
   click('.row-main')
   await wait('restore profile', () => document.querySelector<HTMLInputElement>('[name=host]')?.value === 'edge.example.test')
+  check(!document.querySelector(terminalGrid), 'Saved custom settings expanded on load')
+  await customize()
   check(document.querySelector<HTMLSelectElement>('[aria-label="退格方式"]')?.value === 'BS', 'Missing saved backspace setting')
   check(document.querySelector<HTMLInputElement>('[name=username]')?.value === 'fixture', 'Missing saved SSH username')
   check(document.querySelector<HTMLInputElement>('[name=password]')?.value === '', 'Restored a password')
@@ -90,7 +164,7 @@ async function workspaceSmoke() {
   const secret = { ...profile({ id:'fixture', host:'test.local', username:'operator' }), password:'never-store-me' }
   const historyEntry = profile({ protocol:'ssh', host:'nas.test', username:'private-user', fingerprint:'private-fingerprint' })
   const ssh = profile({id:'ssh-fixture', protocol:'ssh', host:'edge.example.test', username:'fixture'})
-  const encoded = serialize({saved:[secret,ssh],recent:addRecent([],historyEntry),prefs:defaults,groups:['Empty'],collapsed:['Empty']})
+  const encoded = serialize({saved:[secret,ssh],recent:addRecent([],historyEntry),prefs:defaults,groups:['Empty'],collapsed:['Empty'],terminalProfiles:[]})
   const restored = loadLibrary(encoded)
   check(restored.groups[0]==='Empty' && restored.collapsed[0]==='Empty', 'Group persistence')
   check(!encoded.includes('never-store-me') && restored.saved[0].host === 'test.local', 'Profile persistence')
@@ -116,6 +190,7 @@ async function workspaceSmoke() {
   await wait('prefill SSH connection', () => document.querySelector<HTMLInputElement>('[name=port]')?.value === '3022')
   click('.add')
   await wait('new Telnet connection', () => document.querySelector<HTMLInputElement>('[name=port]')?.value === '23')
+  await presetSmoke()
   await telnetFormSmoke()
   await groupSmoke()
 }
@@ -188,6 +263,8 @@ async function telnetFormSmoke() {
     deleteCredential: async (id:string) => { vault.delete(id) },
     connectManual: async (o: Parameters<typeof connectManual>[0]) => {
       connected = o.host === 'telnet.example.test' && o.protocol === 'telnet' && o.username === 'fixture' && o.password === 'test-only'
+        && o.encoding === 'GBK' && o.enter === 'LF' && o.backspace === 'BS'
+        && o.userPrompts?.join('|') === 'Account:|Account ID:' && o.passwordPrompts?.[0] === 'PIN:'
       return 'net-form-test'
     }
   })
@@ -196,8 +273,25 @@ async function telnetFormSmoke() {
     input('[name=username]', 'fixture')
     input('[name=password]', 'test-only')
     click('.save-password input')
+    choose(preset,[...document.querySelector<HTMLSelectElement>(preset)!.options].find(o => o.text === 'Edge')!.value)
     click('[value=save]')
     await wait('saved Telnet password', () => vault.size === 1 && !!document.querySelector('.save-password span'))
+    await wait('open preset management', () => !!document.querySelector('.manage-presets:enabled'))
+    click('.manage-presets')
+    await wait('edit template', () => !!document.querySelector('[aria-label="编辑 Edge"]'))
+    click('[aria-label="编辑 Edge"]')
+    await wait('edit template form', () => !!document.querySelector('.preset-editor'))
+    choose('.preset-editor [name=encoding]','UTF-8')
+    click('.preset-editor .primary')
+    await wait('edited template', () => !!document.querySelector('[aria-label="删除 Edge"]'))
+    click('[aria-label="删除 Edge"]')
+    await wait('delete template', () => !!document.querySelector('dialog .danger'))
+    click('dialog .danger')
+    await wait('deleted template', () => !!document.querySelector('.preset-list') && !document.querySelector('[aria-label="编辑 Edge"]'))
+    click('dialog h3 button')
+    await wait('preset management closed', () => !document.querySelector('dialog[open]'))
+    await customize()
+    await wait('snapshot unchanged', () => document.querySelector<HTMLSelectElement>('.connection-form [name=encoding]')?.value === 'GBK')
     click('.add')
     const entry = '.row-main[title*="telnet.example.test"]'
     await wait('saved Telnet entry', () => !!document.querySelector(entry))

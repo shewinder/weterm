@@ -10,13 +10,16 @@ import (
 // Supplied by the desktop only. MCP callers cannot select a credential ID
 // or key file, and the index never contains decrypted passwords.
 type AgentSSHProfile struct {
-	ID          string `json:"id"`
-	Host        string `json:"host"`
-	Port        int    `json:"port"`
-	Username    string `json:"username"`
-	Fingerprint string `json:"fingerprint"`
-	KeyPath     string `json:"keyPath"`
-	Backspace   string `json:"backspace"`
+	ID           string `json:"id"`
+	Host         string `json:"host"`
+	Port         int    `json:"port"`
+	Username     string `json:"username"`
+	Fingerprint  string `json:"fingerprint"`
+	KeyPath      string `json:"keyPath"`
+	Backspace    string `json:"backspace"`
+	Encoding     string `json:"encoding"`
+	Enter        string `json:"enter"`
+	TerminalType string `json:"terminalType"`
 }
 
 func (b *WeTermBridge) setAgentSSHProfiles(profiles []AgentSSHProfile) {
@@ -64,6 +67,13 @@ func (a *deviceAgent) resolveSSH(o *live.Options) error {
 	}
 	o.Host, o.Username, o.Password = match.Host, match.Username, password
 	o.Fingerprint, o.KeyPath = match.Fingerprint, match.KeyPath
+	o.TerminalType = match.TerminalType
+	if match.Encoding != "" {
+		o.Encoding = match.Encoding
+	}
+	if match.Enter != "" {
+		o.Enter = match.Enter
+	}
 	if o.Backspace == "" {
 		o.Backspace = match.Backspace
 	}

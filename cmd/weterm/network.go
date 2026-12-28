@@ -26,7 +26,7 @@ type networkTabs struct {
 type connection struct {
 	id, host, protocol string
 	port               int
-	agentOpened        bool
+	agentTab           *sessionview.Tab
 	t                  *live.Terminal
 	screen             sessionview.Screen
 	grant              *grant
@@ -93,7 +93,8 @@ func (n *networkTabs) connectTab(ctx context.Context, o live.Options, id string,
 	}
 	c := &connection{id: id, t: t, host: o.Host, protocol: o.Protocol, port: o.Port}
 	if owner != nil {
-		c.agentOpened = true
+		c.agentTab = &sessionview.Tab{ID: id, Host: o.Host, Protocol: o.Protocol, Port: o.Port,
+			Encoding: o.Encoding, Enter: o.Enter, Backspace: o.Backspace, TerminalType: o.TerminalType}
 		c.grant = &grant{agent: owner, created: true, claimed: true, cancelled: make(chan struct{})}
 	}
 	n.tabs = append(n.tabs, c)

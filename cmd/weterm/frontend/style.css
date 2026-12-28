@@ -160,8 +160,16 @@ footer .lucide { height:14px; width:14px; }
 .host-input .lucide { position:absolute; left:12px; top:12px; color:#8494a7; }
 .host-input input { padding-left:38px; }
 .advanced { justify-self:start; padding:0; color:#a9bac9; height:22px; font-size:12px; }
-.advanced span { color:#8292a3; margin-left:4px; font:12px var(--mono); }
-.advanced[aria-expanded=true] .lucide:last-child { transform:rotate(180deg); }
+.terminal-options [aria-expanded=true] .lucide:last-child { transform:rotate(180deg); }
+.terminal-options { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+.terminal-options label { display:flex; align-items:center; gap:10px; }
+.terminal-options select { width:134px; height:30px; }
+.preset-picker { display:flex; align-items:center; gap:3px; }
+.preset-picker button { padding:6px; color:var(--muted); }
+.terminal-parameter-grid { padding:14px; background:var(--panel); border-radius:7px; }
+.login-prompts { grid-column:1/-1; }
+.login-prompts textarea { min-width:0; resize:vertical; padding:7px 10px; border:1px solid #394450; border-radius:6px; background:var(--field); color:var(--ink); font:13px/1.5 var(--mono); }
+.login-prompts textarea:focus { outline:1px solid var(--accent); }
 .form-actions { display:flex; align-items:center; gap:10px; justify-content:flex-end; border-top:1px solid var(--line); padding-top:18px; }
 .connection-form label.save-password { display:flex; flex-direction:row; align-items:center; justify-content:flex-start; gap:8px; color:var(--text); font-weight:500; }
 .connection-form label.save-password input { flex:0 0 16px; width:16px; height:16px; margin:0; }
@@ -227,6 +235,18 @@ dialog p { margin:12px 0; font-size:13px; color:var(--muted); line-height:1.8; o
 .paste-actions { display:flex; justify-content:flex-end; gap:9px; margin-top:16px; }
 .shortcut, .settings label { display:flex; align-items:center; justify-content:space-between; min-height:40px; gap:10px; }
 .settings p { font-size:12px; margin:0 0 10px; }
+.settings > button { margin-bottom:12px; }
+.preset-list > div { display:flex; align-items:center; border-bottom:1px solid var(--line); padding:10px 0; gap:4px; }
+.preset-list > div span { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.preset-list > div span small { display:block; margin-top:2px; }
+.preset-list > button, .preset-editor [role=alert] { margin-top:16px; }
+.preset-editor label { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; color:#bdc9d4; font-size:12px; }
+.preset-editor input,.preset-editor select { color:var(--ink); font-size:13px; }
+.preset-form-fields { display:grid; gap:18px; }
+.preset-section { display:grid; gap:9px; }
+.preset-section + .preset-section { border-top:1px solid var(--line); padding-top:14px; }
+.preset-section h4 { margin:0; color:var(--muted); font-size:12px; font-weight:600; }
+.preset-editor .field-pair { gap:12px; }
 .finder .filter { margin-bottom:10px; height:38px; }
 .finder button { width:100%; justify-content:flex-start; padding:9px 10px; }
 .finder button small { margin-left:auto; }

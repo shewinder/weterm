@@ -152,6 +152,7 @@ func TestAgentSSHProfile(t *testing.T) {
 			defer close(stop)
 			p := AgentSSHProfile{ID: "test-profile", Host: opts.Host, Port: opts.Port, Username: opts.Username, Fingerprint: opts.Fingerprint}
 			p.Backspace = "BS"
+			p.Encoding, p.Enter, p.TerminalType = "GBK", "LF", "xterm"
 			if mode == "password" {
 				if err := saveCredential(p.ID, opts.Password); err != nil {
 					t.Fatal(err)
@@ -199,14 +200,18 @@ func TestAgentSSHProfile(t *testing.T) {
 			if err != nil || out.ID == "" || !strings.Contains(out.Output, "ready>") {
 				t.Fatal("profile login", err, out)
 			}
+			if tab := b.Tabs()[0]; tab.Encoding != p.Encoding || tab.Enter != p.Enter || tab.TerminalType != p.TerminalType || tab.Backspace != p.Backspace {
+				t.Fatalf("Agent tab lost saved settings: %+v", tab)
+			}
 			key, zero := "Backspace", 0
-			if _, _, err := a.interact(t.Context(), nil, interactArgs{ID: out.ID, Actions: []action{{Key: &key}}, WaitMS: &zero}); err != nil {
+			line := "中文"
+			if _, _, err := a.interact(t.Context(), nil, interactArgs{ID: out.ID, Actions: []action{{Key: &key}, {Line: &line}}, WaitMS: &zero}); err != nil {
 				t.Fatal(err)
 			}
 			select {
 			case got := <-received:
-				if got != "\x08" {
-					t.Fatalf("saved SSH backspace sent %q, want BS", got)
+				if got != "\x08\xd6\xd0\xce\xc4\n" {
+					t.Fatalf("saved SSH settings sent %q, want BS, GBK and LF", got)
 				}
 			case <-time.After(time.Second):
 				t.Fatal("missing SSH backspace")
