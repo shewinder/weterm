@@ -23,6 +23,8 @@ var tabsChanged = mygo.NewEvent[bool]("tabs-changed")
 
 type WeTermBridge struct {
 	mcpSettingsDir string // Isolated storage for tests; the desktop uses the current user configuration directory.
+	workspaceDir   string // Optional isolated workspace directory for tests.
+	workspaceMu    sync.Mutex
 	ftp            ftp.Service
 	testWindow     bool
 	smokeDir       string

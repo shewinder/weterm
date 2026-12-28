@@ -10,7 +10,7 @@ type Props = {
   groups: string[]
   busy: boolean
   connect: (item: Profile, password: string) => Promise<void>
-  save: (item: Profile) => boolean
+  save: (item: Profile) => Promise<boolean>
   pick: (item: Profile) => void
   quick: (item: Profile) => void
   clear: () => void
@@ -19,7 +19,7 @@ type Props = {
 export function Connect({ initial, recent, groups, busy, connect, save, pick, quick, clear }: Props) {
   const [draft, setDraft] = useState(initial)
   const [port, setPort] = useState(String(initial.port))
-  const [details, setDetails] = useState(!!initial.id)
+  const [details, setDetails] = useState(!!initial.id || !!initial.group)
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
   const [password, setPassword] = useState('')
@@ -31,6 +31,12 @@ export function Connect({ initial, recent, groups, busy, connect, save, pick, qu
   const [loading, setLoading] = useState(!!credentialID)
   const [saving, setSaving] = useState(false)
   const ssh = draft.protocol === 'ssh'
+  useEffect(() => {
+    setDraft(p => ({...p, name:initial.name}))
+  }, [initial.name])
+  useEffect(() => {
+    setDraft(p => ({...p, group:initial.group}))
+  }, [initial.group])
   useEffect(() => {
     let live = true
     if (credentialID) {
@@ -77,7 +83,7 @@ export function Connect({ initial, recent, groups, busy, connect, save, pick, qu
     try {
       if (saveOnly || (!item.id && remember)) {
         item.id ||= crypto.randomUUID()
-        if (!save(item)) return
+        if (!await save(item)) return
         setDraft(item)
       }
       if (item.id) {
@@ -110,7 +116,7 @@ export function Connect({ initial, recent, groups, busy, connect, save, pick, qu
             <button type="button" aria-pressed={ssh} onClick={() => protocol('ssh')}><KeyRound/>SSH</button>
           </div>
           <div className="host-fields">
-            <label>主机地址<div className="host-input"><Server/><input name="host" placeholder="IP 地址或主机名" required autoFocus spellCheck={false}
+            <label>主机地址<div className="host-input"><Server/><input name="host" placeholder={ssh ? 'IP 地址、主机名或 SSH 别名' : 'IP 地址或主机名'} required autoFocus spellCheck={false}
               value={draft.host} onChange={e => change({ host: e.target.value })}/></div></label>
             <label>端口<input name="port" type="number" min={1} max={65535} required value={port}
               onChange={e => { setPort(e.target.value); change({port:Number(e.target.value)}) }}/></label>

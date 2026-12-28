@@ -182,11 +182,11 @@ func TestAgentSSHProfile(t *testing.T) {
 			}
 			second := p
 			second.Username = "another"
-			b.SetAgentSSHProfiles([]AgentSSHProfile{p, second})
+			b.setAgentSSHProfiles([]AgentSSHProfile{p, second})
 			if resolve(p.Host, p.Port, "") == nil || resolve(p.Host, p.Port, p.Username) != nil {
 				t.Fatal("ambiguous profile resolution")
 			}
-			b.SetAgentSSHProfiles([]AgentSSHProfile{p})
+			b.setAgentSSHProfiles([]AgentSSHProfile{p})
 			override := live.Options{Host: p.Host, Port: p.Port, Backspace: "DEL"}
 			if err := a.resolveSSH(&override); err != nil || override.Backspace != "DEL" {
 				t.Fatalf("explicit backspace override was lost: %q (%v)", override.Backspace, err)
@@ -211,7 +211,7 @@ func TestAgentSSHProfile(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("missing SSH backspace")
 			}
-			b.SetAgentSSHProfiles(nil)
+			b.setAgentSSHProfiles(nil)
 			if resolve(p.Host, p.Port, p.Username) == nil {
 				t.Fatal("deleted profile matched")
 			}

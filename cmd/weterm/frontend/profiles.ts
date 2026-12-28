@@ -1,4 +1,4 @@
-import type { AgentSSHProfile, Options } from './adapter'
+import type { Options } from './adapter'
 
 export type Profile = Omit<Options, 'password'> & {
   id: string
@@ -7,7 +7,7 @@ export type Profile = Omit<Options, 'password'> & {
   favorite: boolean
 }
 export type Preferences = { font: number; debug: boolean; rightClickMenu: boolean }
-export type Library = { saved: Profile[]; recent: Profile[]; prefs: Preferences }
+export type Library = { saved: Profile[]; recent: Profile[]; groups: string[]; collapsed: string[]; prefs: Preferences }
 export const storageKey = 'weterm:workspace:v1'
 export const defaults: Preferences = { font: 15, debug: false, rightClickMenu: false }
 
@@ -17,7 +17,7 @@ export function profile(raw: Partial<Profile> = {}): Profile {
   const ssh = raw.protocol === 'ssh'
   const port = Number(raw.port)
   return {
-    id: str(raw.id), name: str(raw.name), group: str(raw.group), favorite: raw.favorite === true,
+    id: str(raw.id), name: str(raw.name), group: str(raw.group) === '未分组' ? '' : str(raw.group), favorite: raw.favorite === true,
     host: str(raw.host), protocol: ssh ? 'ssh' : 'telnet',
     port: Number.isInteger(port) && port > 0 && port <= 65535 ? port : ssh ? 22 : 23,
     encoding: raw.encoding === 'GBK' ? 'GBK' : 'UTF-8',
@@ -46,9 +46,25 @@ export function currentProfile(p: Profile, saved: Profile[]) {
 export const matches = (p: Profile, q: string) =>
   `${p.name} ${endpoint(p)} ${p.group} ${p.protocol}`.toLowerCase().includes(q.trim().toLowerCase())
 
-export function savedSSHProfiles(saved: Profile[]): AgentSSHProfile[] {
-  return saved.filter(p => p.protocol === 'ssh' && p.id && p.host && p.username)
-    .map(({id, host, port, username, fingerprint, keyPath, backspace}) => ({id, host, port, username, fingerprint, keyPath, backspace}))
+export function putProfile(lib: Library, raw: Profile): Library {
+  const p = profile(raw)
+  const saved = lib.saved.some(s => s.id === p.id)
+    ? lib.saved.map(s => s.id === p.id ? p : s) : [p,...lib.saved]
+  const groups = p.group && !lib.groups.includes(p.group) ? [...lib.groups,p.group] : lib.groups
+  const recent = lib.recent.map(r => r.id === p.id && sameLogin(r,p) ? {...r,name:p.name,group:p.group} : r)
+  return {...lib, saved, groups, recent}
+}
+
+// Empty string denotes the virtual ungrouped section, never a stored folder.
+export function changeGroup(lib: Library, from: string, to: string): Library {
+  if (from === to) return lib
+  if (from && !lib.groups.includes(from)) throw new Error('分组不存在')
+  if (to && (to === '未分组' || lib.groups.includes(to))) throw new Error('分组名称已存在')
+  if (!from) return {...lib,groups:[...lib.groups,to]}
+  const rename = (p: Profile) => p.group === from ? {...p,group:to} : p
+  return {...lib, groups:lib.groups.map(g => g === from ? to : g).filter(Boolean),
+    collapsed:lib.collapsed.flatMap(g => g !== from ? [g] : to ? [to] : []),
+    saved:lib.saved.map(rename), recent:lib.recent.map(rename)}
 }
 
 export function addRecent(recent: Profile[], source: Profile) {
@@ -58,17 +74,35 @@ export function addRecent(recent: Profile[], source: Profile) {
 
 export function serialize(lib: Library) {
   const { font, rightClickMenu } = lib.prefs
-  return JSON.stringify({ saved: lib.saved.map(profile), prefs: { font, rightClickMenu },
+  return JSON.stringify({ version:1, groups:lib.groups, collapsed:lib.collapsed,
+    saved: lib.saved.map(profile), prefs: { font, rightClickMenu },
     recent: lib.recent.slice(0, 20).map(p => profile({ ...p, fingerprint: '' })) })
 }
 
 export function loadLibrary(raw: string | null): Library {
-  const data = JSON.parse(raw || '{}')
+  const data = raw === null ? {saved:[],recent:[]} : JSON.parse(raw)
+  if (!Array.isArray(data?.saved) || !Array.isArray(data.recent)) throw new Error('会话库格式错误')
+  const saved: Profile[] = data.saved.map(profile)
+  if (saved.some(p => !p.id || !p.host)) throw new Error('保存的会话缺少地址或标识')
+  const groups: string[] = [...new Set<string>([...(data.groups ?? []), ...saved.map(p => p.group)].filter(Boolean))]
   const { font } = data.prefs ?? {}
   return {
-    saved: (data.saved ?? []).map(profile).filter((p: Profile) => p.id && p.host),
+    saved, groups, collapsed: (data.collapsed ?? []).filter((g:string) => !g || groups.includes(g)),
     recent: (data.recent ?? []).slice(0, 20).map(profile).map((p: Profile) => profile({ ...p, fingerprint: '' })),
     prefs: { ...defaults, rightClickMenu: data.prefs?.rightClickMenu === true,
       font: Number.isInteger(font) && font >= 11 && font <= 24 ? font : defaults.font },
   }
+}
+
+export async function restoreWorkspace(
+  stored: string, readLegacy: () => string|null, save: (raw:string) => Promise<void>, removeLegacy: () => void
+) {
+  if (stored) return loadLibrary(stored)
+  const legacy = readLegacy()
+  const lib = loadLibrary(legacy)
+  if (legacy !== null) {
+    await save(serialize(lib))
+    removeLegacy()
+  }
+  return lib
 }

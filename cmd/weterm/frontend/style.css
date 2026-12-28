@@ -97,6 +97,21 @@ summary span { margin-left:auto; color:var(--muted); font:12px var(--mono); padd
 .row-main .lucide { color:#80a79e; }
 .row-main small { display:block; overflow:hidden; text-overflow:ellipsis; font-size:11px; }
 .entry-tools { display:flex; align-items:center; position:absolute; right:3px; }
+.side-panel h2 > div { display:flex; }
+.side-panel h2 button { padding:4px; }
+.entry[data-selected=true] { background:var(--tint); }
+.entry[data-selected=true] .row-main { color:var(--accent); }
+.folder[data-over=true] { background:var(--tint); outline:1px dashed var(--accent); border-radius:5px; }
+.folder summary b { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.folder summary span { padding:0; }
+.group-menu { margin-left:auto; padding:2px; opacity:0; }
+.folder summary:hover .group-menu,.group-menu:focus-visible { opacity:1; }
+.session-menu { position:fixed; inset:auto; margin:0; width:204px; padding:5px; border-radius:8px; }
+.session-menu::backdrop { background:transparent; }
+.session-menu button { width:100%; min-height:31px; justify-content:space-between; padding:6px 9px; text-align:left; }
+.session-menu .danger-item { color:#ff9c93; border-top:1px solid var(--line); border-radius:0 0 5px 5px; margin-top:3px; padding-top:8px; }
+.session-edit { display:grid; gap:12px; }
+.session-edit label { display:grid; gap:5px; color:var(--muted); }
 .entry-tools button { padding:4px; color:var(--muted); }
 .entry-tools .lucide { width:14px; height:14px; }
 .entry-tools button[aria-pressed=true] svg { color:#ecc46f; fill:#ecc46f; }

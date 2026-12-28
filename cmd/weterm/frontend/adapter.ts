@@ -17,20 +17,6 @@ export interface AgentAccess {
   urls: string[];
 }
 
-/**
- * Supplied by the desktop only. MCP callers cannot select a credential ID
- * or key file, and the index never contains decrypted passwords.
- */
-export interface AgentSSHProfile {
-  id: string;
-  host: string;
-  port: number;
-  username: string;
-  fingerprint: string;
-  keyPath: string;
-  backspace: string;
-}
-
 export interface Config {
   ip: string;
   port: number;
@@ -132,6 +118,11 @@ export const WeTermBridge = {
   getAgentToken: bind<[], string>("WeTermBridge.GetAgentToken", () => []),
   listSessions: bind<[], string[]>("WeTermBridge.ListSessions", () => []),
   loadCredential: bind<[string], string>("WeTermBridge.LoadCredential", (id: string) => [id]),
+  /**
+   * LoadWorkspace returns the saved workspace document, or an empty string when
+   * a new installation has no document yet.
+   */
+  loadWorkspace: bind<[], string>("WeTermBridge.LoadWorkspace", () => []),
   localIP: bind<[string], string>("WeTermBridge.LocalIP", (id: string) => [id]),
   mcpReady: bind<[], boolean>("WeTermBridge.MCPReady", () => []),
   openFTPDirectory: bind<[], void>("WeTermBridge.OpenFTPDirectory", () => []),
@@ -144,11 +135,15 @@ export const WeTermBridge = {
   resizeManual: bind<[string, number, number], void>("WeTermBridge.ResizeManual", (id: string, cols: number, rows: number) => [id, cols, rows]),
   saveCredential: bind<[string, string], void>("WeTermBridge.SaveCredential", (id: string, password: string) => [id, password]),
   /**
+   * SaveWorkspace validates the document and replaces it atomically. Credentials
+   * are kept separately in DPAPI protected files and never enter this document.
+   */
+  saveWorkspace: bind<[string], void>("WeTermBridge.SaveWorkspace", (raw: string) => [raw]),
+  /**
    * Bind the replacement before retiring the old endpoint. A conflict or a
    * failed settings write must not disconnect clients using the current port.
    */
   setAgentPort: bind<[number], void>("WeTermBridge.SetAgentPort", (port: number) => [port]),
-  setAgentSSHProfiles: bind<[AgentSSHProfile[]], void>("WeTermBridge.SetAgentSSHProfiles", (profiles: AgentSSHProfile[]) => [profiles]),
   setRemoteAccess: bind<[boolean], void>("WeTermBridge.SetRemoteAccess", (remote: boolean) => [remote]),
   /** Drives the operator controls only inside the isolated --smoke instance. */
   smokeClaim: bind<[string], void>("WeTermBridge.SmokeClaim", (id: string) => [id]),

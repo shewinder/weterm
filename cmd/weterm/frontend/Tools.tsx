@@ -9,6 +9,7 @@ export const shortcuts = [
   ['切换标签', 'Ctrl+Tab'], ['查找终端输出', 'Ctrl+Shift+F'],
   ['复制选区 / 无选区时中断', 'Ctrl+C'], ['仅复制选区', 'Ctrl+Shift+C'],
   ['粘贴', 'Ctrl+V / Ctrl+Shift+V'], ['终端菜单', 'Shift+右键'],
+  ['侧栏连接 / 重命名', 'Enter / F2'], ['侧栏复制会话 / 删除', 'Ctrl+D / Delete'],
   ['调整终端字号', 'Ctrl++ / Ctrl+−'], ['重置字号', 'Ctrl+0'],
 ]
 
@@ -17,7 +18,9 @@ export function Dialog({ title, close, children }: {title: string; close: () => 
   useLayoutEffect(() => {
     const dialog = ref.current!
     dialog.showModal()
-    dialog.querySelector<HTMLInputElement>('input[type=search]')?.focus()
+    const input = dialog.querySelector<HTMLInputElement>('input[type=search], .session-edit input')
+    input?.focus()
+    input?.select()
     return () => dialog.close()
   }, [])
   return <dialog ref={ref} aria-label={title} onCancel={close}>

@@ -19,7 +19,7 @@ type AgentSSHProfile struct {
 	Backspace   string `json:"backspace"`
 }
 
-func (b *WeTermBridge) SetAgentSSHProfiles(profiles []AgentSSHProfile) {
+func (b *WeTermBridge) setAgentSSHProfiles(profiles []AgentSSHProfile) {
 	n := &b.network
 	n.mu.Lock()
 	defer n.mu.Unlock()

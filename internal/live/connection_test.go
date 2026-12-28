@@ -5,15 +5,19 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/pem"
 	"fmt"
-	"golang.org/x/crypto/ssh"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 )
 
 func TestNegotiation(t *testing.T) {
@@ -223,5 +227,106 @@ func TestSSHLoopback(t *testing.T) {
 			}
 			await(t, tr, "中文完成")
 		})
+	}
+}
+
+func TestSSHRootPasswordWithDefaultKeyPresent(t *testing.T) {
+	l, o := fixture(t)
+	o.Protocol = "ssh"
+	o.Enter = "CR"
+	o.Encoding = "UTF-8"
+	o.Username = "root"
+	o.Password = "local-only"
+	_, hostKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostSigner, err := ssh.NewSignerFromKey(hostKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Fingerprint = ssh.FingerprintSHA256(hostSigner.PublicKey())
+
+	temp := t.TempDir()
+	t.Setenv("USERPROFILE", temp)
+	t.Setenv("HOME", temp)
+	sshDir := filepath.Join(temp, ".ssh")
+	if err := os.MkdirAll(sshDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// The reserved .invalid name cannot reach the fixture via ordinary DNS.
+	o.Host = "example.invalid"
+	config := "Host example.invalid\r\n    HostName 127.0.0.1\r\n    User other\r\n    Port 1\r\n"
+	if err := os.WriteFile(filepath.Join(sshDir, "config"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, wrongKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongPEM, err := ssh.MarshalPrivateKey(wrongKey, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sshDir, "id_ed25519"), pem.EncodeToMemory(wrongPEM), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotUser atomic.Value
+	cfg := &ssh.ServerConfig{PasswordCallback: func(m ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) {
+		gotUser.Store(m.User())
+		if m.User() != "root" || string(p) != o.Password {
+			return nil, fmt.Errorf("wrong credentials")
+		}
+		return nil, nil
+	}}
+	cfg.AddHostKey(hostSigner)
+	go func() {
+		c, e := l.Accept()
+		if e != nil {
+			return
+		}
+		defer c.Close()
+		c.SetDeadline(time.Now().Add(6 * time.Second))
+		sc, chans, req, e := ssh.NewServerConn(c, cfg)
+		if e != nil {
+			return
+		}
+		defer sc.Close()
+		go ssh.DiscardRequests(req)
+		incoming, ok := <-chans
+		if !ok {
+			return
+		}
+		ch, requests, e := incoming.Accept()
+		if e != nil {
+			return
+		}
+		defer ch.Close()
+		pty := false
+		for r := range requests {
+			switch r.Type {
+			case "pty-req":
+				pty = true
+				r.Reply(true, nil)
+			case "shell":
+				r.Reply(pty, nil)
+				ch.Write([]byte("root ready> "))
+			default:
+				r.Reply(false, nil)
+			}
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	tr, err := Connect(ctx, o, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	go tr.Run()
+	await(t, tr, "root ready>")
+	if got := gotUser.Load(); got != "root" {
+		t.Fatalf("SSH user=%v, want root", got)
 	}
 }

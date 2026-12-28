@@ -147,7 +147,15 @@ func Connect(ctx context.Context, o Options, notify func()) (*Terminal, error) {
 	if err := o.validate(); err != nil {
 		return nil, err
 	}
-	addr := net.JoinHostPort(o.Host, strconv.Itoa(o.Port))
+	host := o.Host
+	if o.Protocol == "ssh" {
+		var err error
+		host, err = sshDestination(o.Host)
+		if err != nil {
+			return nil, err
+		}
+	}
+	addr := net.JoinHostPort(host, strconv.Itoa(o.Port))
 	d := net.Dialer{Timeout: 8 * time.Second}
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {

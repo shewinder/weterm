@@ -12,7 +12,7 @@ import { FtpPanel } from './FtpPanel'
 import { Connect } from './Connect'
 import { Sidebar, tabName, type Side, type TabMeta } from './Sidebar'
 import { AgentPanel, Dialog, Finder, Settings, shortcuts, type Tool } from './Tools'
-import { addRecent, currentProfile, defaults, endpoint, label, loadLibrary, profile, savedSSHProfiles, serialize, storageKey, type Library, type Profile } from './profiles'
+import { addRecent, changeGroup, currentProfile, defaults, endpoint, label, loadLibrary, profile, putProfile, restoreWorkspace, serialize, storageKey, type Library, type Profile } from './profiles'
 
 const TerminalPane = lazy(() => import('./TerminalPane'))
 const rail = [ ['sessions','会话管理',Monitor], ['favorites','我的收藏',Star], ['history','最近连接',History] ] as const
@@ -31,7 +31,7 @@ function App() {
   const [collapsed, setCollapsed] = useState(false)
   const [tool, setTool] = useState<Tool>()
   const [deleting, setDeleting] = useState<Profile>()
-  const [library, setLibrary] = useState<Library>({saved:[],recent:[],prefs:defaults})
+  const [library, setLibrary] = useState<Library>(() => loadLibrary(null))
   const latest = useRef(library)
   const [formKey, setFormKey] = useState(0)
   const [draft, setDraft] = useState(() => profile())
@@ -40,7 +40,8 @@ function App() {
   const [connecting, setConnecting] = useState(false)
   const [error, setError] = useState('')
   const [ready, setReady] = useState(false)
-  const persist = useRef(false)
+  const writable = useRef(false)
+  const workspaceWrites = useRef(Promise.resolve())
   const terminals = useRef(new Map<string, Terminal>()).current
   const activeTab = useRef<HTMLButtonElement>(null)
   const generation = useRef(0)
@@ -75,12 +76,14 @@ function App() {
     const off = events.tabsChanged.on(() => { void refresh().catch(e => setError(String(e))) })
     async function init() {
       const test = await bridge.testWindow()
-      if (!test) {
+      if (test) writable.current = true
+      else {
         try {
-          latest.current = loadLibrary(localStorage.getItem(storageKey))
+          latest.current = await restoreWorkspace(await bridge.loadWorkspace(),
+            () => localStorage.getItem(storageKey), bridge.saveWorkspace, () => localStorage.removeItem(storageKey))
           setLibrary(latest.current)
-          persist.current = true
-        } catch { setError('无法读取本地配置，已保留原数据。当前更改仅在本次运行中有效。') }
+          writable.current = true
+        } catch (e) { setError(`无法加载或迁移会话库，已保留原数据：${String(e)}`) }
       }
       await refresh()
       setMcpReady(await bridge.mcpReady())
@@ -95,11 +98,6 @@ function App() {
     void init().catch(e => { setError(String(e)); void bridge.report(String(e)) })
     return off
   }, [refresh, terminals])
-
-  useEffect(() => {
-    if (!ready) return
-    void bridge.setAgentSSHProfiles(savedSSHProfiles(saved)).catch(e => setError(String(e)))
-  }, [ready, saved])
 
   useEffect(() => {
     activeTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -117,25 +115,37 @@ function App() {
     setMeta(old => ({...old, [id]: {...old[id], offline:true}}))
   }, [])
 
-  function store(next: Library) {
-    if (persist.current) {
-      try { localStorage.setItem(storageKey, serialize(next)) }
-      catch { setError('本地存储不可用，请检查可用空间。'); return false }
+  // Apply each edit to the last successful write, not a stale render snapshot.
+  function store(edit: (lib:Library) => Library): Promise<boolean> {
+    const write = workspaceWrites.current.then(async () => {
+      if (!writable.current) throw new Error('会话库不可写，请检查本地文件')
+      const previous = latest.current
+      const next = edit(previous)
+      await bridge.saveWorkspace(serialize(next))
+      latest.current = next
+      setLibrary(next)
+      if (next.saved !== previous.saved) setDraft(old => {
+        const item = old.id && next.saved.find(p => p.id === old.id)
+        return item ? {...old, name:item.name,group:item.group} : old
+      })
+    })
+    workspaceWrites.current = write.catch(() => {})
+    return write.then(() => true, e => { setError(`无法保存会话库：${String(e)}`); return false })
+  }
+  async function saveForm(p: Profile) {
+    if (!await store(lib => putProfile(lib,{...p,favorite:lib.saved.find(s => s.id === p.id)?.favorite ?? false}))) return false
+    setDraft(p)
+    return true
+  }
+  async function deleteSaved(p: Profile) {
+    if (!await store(lib => ({...lib, saved:lib.saved.filter(s => s.id !== p.id),
+      recent:lib.recent.map(r => r.id === p.id ? {...r,id:''} : r)}))) return
+    if (draft.id === p.id) {
+      setDraft(profile())
+      setFormKey(k => k+1)
     }
-    latest.current = next
-    setLibrary(next)
-    return true
-  }
-  function save(p: Profile) {
-    const next = [profile(p), ...latest.current.saved.filter(item => item.id !== p.id)]
-    return store({...latest.current, saved:next})
-  }
-  function saveForm(p: Profile) {
-    const existing = saved.find(item => item.id === p.id)
-    const entry = {...p, favorite: existing?.favorite ?? false}
-    if (!save(entry)) return false
-    setDraft(entry)
-    return true
+    try { await bridge.deleteCredential(p.id) }
+    catch (e) { setError(`会话已删除，但未能移除密码：${String(e)}`) }
   }
   function select(id: string) {
     setActive(id || 'home')
@@ -160,8 +170,7 @@ function App() {
       const id = await bridge.connectManual({host,port,protocol,enter,backspace,encoding,username,fingerprint,keyPath,keyPassword,password})
       setMeta(old => ({...old, [id]:{profile:profile(item)}}))
       await refresh(); select(id)
-      const currentLibrary = latest.current
-      store({...currentLibrary, recent:addRecent(currentLibrary.recent,item)})
+      await store(lib => ({...lib, recent:addRecent(lib.recent,item)}))
     } catch (e) {
       setError(String(e))
       throw e
@@ -170,14 +179,14 @@ function App() {
   async function quick(p: Profile) {
     if (connecting) return
     p = currentProfile(p, latest.current.saved)
-    pick(p)
-    if (p.protocol === 'ssh' && !p.username) return
+    if (p.protocol === 'ssh' && !p.username) { pick(p); return }
+    setTool(undefined)
     let password = ''
     if (p.id) {
       try { password = await bridge.loadCredential(p.id) }
-      catch { setError('无法读取已保存的密码，请手动输入。'); return }
+      catch { pick(p); setError('无法读取已保存的密码，请手动输入。'); return }
     }
-    try { await connect(p, password) } catch { /* The connection error is shown by connect. */ }
+    try { await connect(p, password) } catch (e) { pick(p); setError(String(e)) }
   }
   async function control(op: string) {
     if (!current || busy) return
@@ -224,8 +233,10 @@ function App() {
           select(order[(order.indexOf(active) + (e.shiftKey ? -1 : 1) + order.length) % order.length]); break
         }
         case '0': case '+': case '=': case '-': {
-          const font = e.key === '0' ? defaults.font : Math.min(24, Math.max(11, prefs.font + (e.key === '-' ? -1 : 1)))
-          store({...library, prefs:{...prefs,font}}); break
+          store(lib => {
+            const font = e.key === '0' ? defaults.font : Math.min(24, Math.max(11, lib.prefs.font + (e.key === '-' ? -1 : 1)))
+            return {...lib, prefs:{...lib.prefs,font}}
+          }); break
         }
         default: return
       }
@@ -235,7 +246,7 @@ function App() {
     return () => window.removeEventListener('keydown',shortcut,true)
   })
 
-  const clearHistory = () => store({...library,recent:[]})
+  const clearHistory = () => store(lib => ({...lib,recent:[]}))
   const selectedProfile = meta[active]?.profile
   return <main className={`${ftpOpen ? 'with-ftp' : ''} ${collapsed ? 'compact' : ''}`}>
     <header>
@@ -260,7 +271,11 @@ function App() {
       <button title="设置" aria-label="设置" onClick={() => setTool('settings')}><Settings2/></button>
     </div>
     {!collapsed && <Sidebar key={panel} side={panel} tabs={tabs} active={active} meta={meta} unread={unread}
-      saved={saved} recent={recent} select={select} pick={pick} quick={quick} save={save} clear={clearHistory}
+      library={library} select={select} pick={pick} quick={quick} clear={clearHistory} report={setError}
+      save={p => store(lib => putProfile(lib,p))}
+      groupChange={(from,to) => store(lib => changeGroup(lib,from,to))}
+      toggleGroup={name => store(lib => ({...lib,collapsed:lib.collapsed.includes(name)
+        ? lib.collapsed.filter(g => g!==name) : [...lib.collapsed,name]}))}
       remove={p => { setDeleting(p); setTool('delete') }}/>}
     <section>
       <div className="tabs">
@@ -294,7 +309,7 @@ function App() {
       {error && <div role="alert"><CircleAlert/>{error}<button title="关闭提示" onClick={() => setError('')}><X/></button></div>}
       <div className="workspace">
         {!active && ready && <Connect initial={draft} key={formKey} recent={recent} clear={clearHistory} busy={connecting}
-          groups={[...new Set(saved.map(p => p.group).filter(Boolean))]} pick={pick} quick={quick} connect={connect} save={saveForm}/>}
+          groups={library.groups} pick={pick} quick={quick} connect={connect} save={saveForm}/>}
         <Suspense fallback={<small>正在加载终端…</small>}>
           {tabs.map(({id, managed, paused, offered}) => <TerminalPane paused={paused} offered={offered} key={id} id={id} active={id === active} managed={managed}
             terminals={terminals} markUnread={markUnread} debug={prefs.debug} font={prefs.font} rightClickMenu={prefs.rightClickMenu} markOffline={markOffline}/>)}
@@ -314,14 +329,13 @@ function App() {
     </footer>
     {tool && <Dialog title={titles[tool]} close={() => setTool(undefined)}>
       {tool === 'search' && <Finder items={[...saved,...recent]} pick={pick} quick={quick}/>}
-      {tool === 'settings' && <Settings prefs={prefs} update={p => store({...library,prefs:p})}/>}
+      {tool === 'settings' && <Settings prefs={prefs} update={p => store(lib => ({...lib,prefs:p}))}/>}
       {tool === 'shortcuts' && shortcuts.map(([name,key]) => <div className="shortcut" key={name}>{name}<kbd>{key}</kbd></div>)}
       {tool === 'mcp' && <AgentPanel onReady={setMcpReady} ready={mcpReady} peers={peers} create={() => changeTabs()}/>}
       {tool === 'delete' && deleting && <><p>删除「{label(deleting)}」的本地配置？已打开的终端不受影响。</p>
         <button className="danger" onClick={() => {
-          void bridge.deleteCredential(deleting.id).catch(() => {})
-          if (store({...library,saved:saved.filter(p => p.id !== deleting.id)}) && draft.id === deleting.id) pick()
           setTool(undefined)
+          void deleteSaved(deleting)
         }}>确认删除</button></>}
     </Dialog>}
   </main>

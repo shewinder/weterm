@@ -1,6 +1,6 @@
 import type { Terminal } from '@xterm/xterm'
 import { WeTermBridge as bridge, type Screen } from './adapter'
-import { addRecent, currentProfile, defaults, loadLibrary, parseTarget, profile, savedSSHProfiles, serialize } from './profiles'
+import { addRecent, currentProfile, defaults, loadLibrary, parseTarget, profile, restoreWorkspace, serialize } from './profiles'
 
 function check(ok: boolean, label: string) {
   if (!ok) throw new Error(label)
@@ -96,14 +96,23 @@ async function workspaceSmoke() {
   const secret = { ...profile({ id:'fixture', host:'test.local', username:'operator' }), password:'never-store-me' }
   const historyEntry = profile({ protocol:'ssh', host:'nas.test', username:'private-user', fingerprint:'private-fingerprint' })
   const ssh = profile({id:'ssh-fixture', protocol:'ssh', host:'edge.example.test', username:'fixture'})
-  const encoded = serialize({saved:[secret,ssh],recent:addRecent([],historyEntry),prefs:defaults})
+  const encoded = serialize({saved:[secret,ssh],recent:addRecent([],historyEntry),prefs:defaults,groups:['Empty'],collapsed:['Empty']})
   const restored = loadLibrary(encoded)
-  const profiles = savedSSHProfiles(restored.saved)
-  check(profiles.length === 1 && profiles[0].id === ssh.id && !('password' in profiles[0]) && !('keyPassword' in profiles[0]), 'Saved SSH profile index')
+  check(restored.groups[0]==='Empty' && restored.collapsed[0]==='Empty', 'Group persistence')
   check(!encoded.includes('never-store-me') && restored.saved[0].host === 'test.local', 'Profile persistence')
   check(restored.saved[0].username === 'operator', 'Telnet username lost')
   check(!currentProfile({...secret,host:'other.local'},restored.saved).id, 'Credential followed a changed host')
   check(!currentProfile({...secret,protocol:'ssh'},restored.saved).id, 'Credential followed a changed protocol')
+  const legacy = JSON.stringify({saved:[{...secret,group:'Office'}],recent:[historyEntry],prefs:{font:19}})
+  let removed = false, migrated = ''
+  const remove = () => { removed = true }
+  const failed = await restoreWorkspace('', () => legacy, async () => { throw Error('write failed') }, remove)
+    .then(() => false, () => true)
+  check(failed && !removed, 'Failed migration removed the legacy library')
+  await restoreWorkspace('', () => legacy, async value => { migrated = value }, remove)
+  const after = await restoreWorkspace(migrated, () => { throw Error('reimported old data') },bridge.saveWorkspace,remove)
+  check(removed && !migrated.includes('never-store-me') && after.groups[0] === 'Office' && after.saved[0].id === 'fixture'
+    && after.recent[0].host === historyEntry.host && after.prefs.font === 19, 'Legacy migration failed')
   check(restored.recent[0]?.host === 'nas.test' && restored.recent[0]?.username === 'private-user' && !restored.recent[0]?.fingerprint, 'Recent connections persist without host fingerprints')
   document.querySelector('[name=host]')!.dispatchEvent(new KeyboardEvent('keydown', {key:'k', ctrlKey:true, bubbles:true}))
   await wait('finder', () => !!document.querySelector('dialog[open] .finder input'))
@@ -114,6 +123,63 @@ async function workspaceSmoke() {
   click('.add')
   await wait('new Telnet connection', () => document.querySelector<HTMLInputElement>('[name=port]')?.value === '23')
   await telnetFormSmoke()
+  await groupSmoke()
+}
+
+async function groupSmoke() {
+  const row = '.folder[data-group="Office"] .row-main'
+  const exists = (selector:string) => !!document.querySelector(selector)
+  async function menu(selector:string, name:string) {
+    document.querySelector(selector)!.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))
+    await wait('menu '+name, () => exists('dialog.session-menu[open]'))
+    const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('.session-menu button'))
+    const command = buttons.find(button => button.textContent?.startsWith(name))
+    check(!!command, 'Menu item missing: '+name)
+    command!.click()
+    await wait('menu dismissed', () => !exists('.session-menu'))
+  }
+  async function edit(name?:string) {
+    await wait('group dialog', () => exists('dialog[open] .session-edit'))
+    if (name) input('.session-edit input', name)
+    await wait('save edit', () => exists('.session-edit .primary:enabled'))
+    click('.session-edit .primary')
+    await wait('edit applied', () => !exists('.session-edit'))
+  }
+  click('[aria-label="新建分组"]')
+  await edit('Lab')
+  const lab = '.folder[data-group="Lab"]'
+  check(exists(lab) && !exists(lab+' .entry'),'Missing empty group')
+  await menu(row,'复制会话')
+  await wait('duplicate session', () => document.querySelectorAll(row).length===2)
+  const copy = '.row-main[title*="副本"]'
+  document.querySelector(copy)!.dispatchEvent(new KeyboardEvent('keydown',{key:'F2',bubbles:true}))
+  await edit('Spare')
+  const spare = '.row-main[title*="Spare"]'
+  await menu(spare,'移动到分组')
+  await edit('Lab')
+  check(exists(lab+' '+spare),'Move to group failed')
+  click(lab+' summary')
+  await wait('collapse group', () => exists(lab+':not([open])'))
+  click(lab+' summary')
+  await wait('expand group', () => exists(lab+'[open]'))
+  await menu(lab+' summary','重命名分组')
+  await edit('Rack')
+  const rack = '.folder[data-group="Rack"]'
+  check(exists(rack+' '+spare),'Group rename lost session')
+  const dataTransfer = new DataTransfer()
+  document.querySelector(spare)!.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer}))
+  await wait('drag ungrouped target', () => exists('.folder[data-group=""]'))
+  document.querySelector('.folder[data-group="Office"]')!.dispatchEvent(new DragEvent('drop',{bubbles:true,dataTransfer}))
+  await wait('drag into Office', () => document.querySelectorAll(row).length===2)
+  await menu(spare,'移动到分组')
+  await edit('Rack')
+  await menu(rack+' summary','删除分组')
+  await edit()
+  check(!exists(rack) && exists('.folder[data-group=""] '+spare),'Group delete removed a session')
+  await menu(spare,'删除')
+  await wait('delete duplicate', () => exists('dialog[open] .danger'))
+  click('dialog .danger')
+  await wait('original retained', () => !exists(spare) && document.querySelectorAll(row).length===1)
 }
 
 // Stub only the storage and dial boundaries in the isolated WebView. The
@@ -259,6 +325,8 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   const focused = (id: string) => terminals.get(id)?.textarea === document.activeElement
   await screen(a, 'initial prompt', v => v.screen.includes('local simulator'))
   const first = terminals.get(a)!
+  click('.row-main')
+  await wait('sidebar selection without leaving terminal', () => active(a) && !!document.querySelector('.entry[data-selected=true]'))
   check(!document.querySelector('article'), 'Diagnostics enabled by default')
   click('.collapse')
   await wait('collapse sidebar', () => !document.querySelector('.side-panel'))
