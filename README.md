@@ -37,6 +37,19 @@ Windows x64、WebView2。双击 `dist/WeTerm.exe` 运行，不需要安装开发
 
 构建只发布 `dist/WeTerm.exe`。新版编译成功后，脚本会结束从该路径运行的旧实例并覆盖文件，当前连接会断开。其他目录的同名程序不受影响。
 
+### GitHub Actions
+
+推送到 `main` 或向 `main` 提交 PR 时，`Windows build` 会在 Windows x64 上运行 `dev.ps1 -BuildOnly` 和 `go vet ./...`。成功后打开 **Actions → Windows build → 对应运行记录 → Artifacts**，下载 `WeTerm.exe`，保留 14 天。也可以点 **Run workflow** 手动构建，按需勾选 WebView2 桌面烟测。
+
+推送 `v主版本.次版本.修订号` 格式的标签会触发正式发布。在要发布的提交上执行（每次使用新版本号）：
+
+```powershell
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+构建和检查通过后，工作流自动创建 GitHub Release，将同一次构建的 `WeTerm.exe` 附到 **Releases → Assets**。普通分支推送、PR 和手动构建不会创建 Release。
+
 手测：连接本机回环 Telnet 服务，检查输入、回显、退格、窗口调整、滚动、中文输入法及选中复制。
 
 internal/live 管理设备连接；cmd/weterm 绑定 Go 服务并推送更新通知；cmd/weterm/frontend/TerminalPane.tsx 按会话串行获取增量并交给 xterm.js。revision 以 Unicode 码点计数，每个会话保留最近 65536 个码点。cmd/weterm/frontend/adapter.ts 由 MyGo 生成。internal/live 与 internal/ftp 分别实现设备连接和独立文件服务。
