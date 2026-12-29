@@ -415,6 +415,12 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   }
   const a = await openTerminal()
   const first = terminals.get(a)!
+  document.querySelector(tab(a))!.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true}))
+  await wait('tab menu', () => !!document.querySelector('.tab-context-menu'))
+  const items = [...document.querySelectorAll('.tab-context-menu [role=menuitem]')]
+  check(items.map(item => item.textContent).join('|') === '复制标签|关闭其他标签|关闭右侧标签', 'Unexpected tab menu actions')
+  window.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}))
+  await wait('dismiss tab menu', () => !document.querySelector('.tab-context-menu'))
   const originalName = document.querySelector(tab(a))!.textContent
   async function duplicate(byShortcut: boolean) {
     const existing = new Set(terminals.keys())

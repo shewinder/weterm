@@ -1,7 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"embed"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"io/fs"
 	"log"
 	"os"
@@ -55,6 +60,25 @@ func (b *WeTermBridge) Report(result string) {
 	}
 }
 
+func trayIcon() []byte {
+	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
+	draw.Draw(img, img.Bounds(), &image.Uniform{C: color.RGBA{R: 25, G: 33, B: 42, A: 255}}, image.Point{}, draw.Src)
+	accent := color.RGBA{R: 91, G: 205, B: 180, A: 255}
+	// A compact terminal-shaped W stays legible at notification-area sizes.
+	for _, p := range [][2]int{{6, 8}, {7, 9}, {8, 10}, {9, 11}, {10, 12}, {11, 13}, {12, 14}, {13, 15}, {14, 14}, {15, 13}, {16, 12}, {17, 13}, {18, 14}, {19, 15}, {20, 14}, {21, 13}, {22, 12}, {23, 11}, {24, 10}, {25, 9}, {26, 8}} {
+		for dy := -1; dy <= 1; dy++ {
+			for dx := -1; dx <= 1; dx++ {
+				img.Set(p[0]+dx, p[1]+dy, accent)
+			}
+		}
+	}
+	var out bytes.Buffer
+	if png.Encode(&out, img) != nil {
+		return nil
+	}
+	return out.Bytes()
+}
+
 func main() {
 	web, err := fs.Sub(assets, "frontend/dist")
 	if err != nil {
@@ -78,6 +102,29 @@ func main() {
 			Title: "WeTerm", URL: "/", Width: 1220, Height: 800, MinWidth: 780, MinHeight: 560,
 			BackgroundColor: "#101419", Hidden: b.smoke,
 		})
+		if !b.smoke {
+			tray, trayErr := mygo.NewTray(mygo.TrayOptions{
+				ID: "weterm.main", Icon: trayIcon(), ToolTip: "WeTerm",
+				Menu: mygo.NewMenu([]*mygo.MenuItem{
+					{Label: "打开 WeTerm", Click: func(*mygo.MenuItem, *mygo.Window) { win.Show() }},
+					mygo.Separator(),
+					{Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
+				}),
+			})
+			if trayErr != nil {
+				log.Printf("系统托盘不可用：%v", trayErr)
+			} else {
+				tray.OnClick(func() { win.Show() })
+				win.OnClose(func(e *mygo.CloseEvent) {
+					if !e.Quitting {
+						e.PreventDefault()
+						win.Hide()
+					}
+				})
+				mygo.App.OnWindowAllClosed(func() {})
+				mygo.App.OnQuit(func() { tray.Destroy() })
+			}
+		}
 		b.mcpTabsChanged = func() { _ = tabsChanged.Emit(win, true) }
 		b.network.notify = func(id string) { _ = outputReady.Emit(win, id) }
 		b.network.loopbackOnly = b.smoke

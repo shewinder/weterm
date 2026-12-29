@@ -39,6 +39,7 @@ type Options struct {
 	KeyPath         string   `json:"keyPath"`
 	KeyPassword     string   `json:"keyPassword"`
 	NoDefaultKeys   bool     `json:"-"`
+	TrustHostKey    bool     `json:"trustHostKey,omitempty"`
 }
 type Terminal struct {
 	conn      net.Conn
@@ -67,13 +68,17 @@ func (t *Terminal) LocalIP() string {
 
 var hostTrustMu sync.Mutex
 
-func trustedHost(addr, actual, configured string) error {
-	if configured != "" {
-		if configured != actual {
-			return errors.New("SSH 主机密钥已变化")
-		}
-		return nil
-	}
+type HostKeyChangedError struct {
+	Address string
+	Old     string
+	New     string
+}
+
+func (e *HostKeyChangedError) Error() string {
+	return fmt.Sprintf("SSH 主机密钥已变化: address=%s old=%s new=%s", e.Address, e.Old, e.New)
+}
+
+func trustedHost(addr, actual, configured string, replace bool) error {
 	home, err := os.UserConfigDir()
 	if err != nil {
 		return nil
@@ -85,10 +90,14 @@ func trustedHost(addr, actual, configured string) error {
 	if data, readErr := os.ReadFile(path); readErr == nil {
 		_ = json.Unmarshal(data, &known)
 	}
-	if old := known[addr]; old != "" {
-		if old != actual {
-			return errors.New("SSH 主机密钥已变化")
-		}
+	old := configured
+	if old == "" {
+		old = known[addr]
+	}
+	if old != "" && old != actual && !replace {
+		return &HostKeyChangedError{Address: addr, Old: old, New: actual}
+	}
+	if old == actual {
 		return nil
 	}
 	known[addr] = actual
@@ -251,7 +260,7 @@ func (t *Terminal) startSSH(addr string, o Options) error {
 	}
 	cfg := &ssh.ClientConfig{User: o.Username, Auth: auth, HostKeyCallback: func(host string, _ net.Addr, key ssh.PublicKey) error {
 		actual := ssh.FingerprintSHA256(key)
-		return trustedHost(host, actual, pin)
+		return trustedHost(host, actual, pin, o.TrustHostKey)
 	}}
 	c, ch, req, err := ssh.NewClientConn(t.conn, addr, cfg)
 	if err != nil {

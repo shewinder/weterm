@@ -51,6 +51,7 @@ export interface Options {
   fingerprint: string;
   keyPath: string;
   keyPassword: string;
+  trustHostKey?: boolean;
 }
 
 /** Screen is the acknowledged terminal grid at a particular output revision. */

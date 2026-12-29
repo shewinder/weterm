@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -238,6 +239,26 @@ func TestSSHLoopback(t *testing.T) {
 			}
 			await(t, tr, "中文完成")
 		})
+	}
+}
+
+func TestTrustedHostReplacement(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	const addr = "device.example:22"
+	if err := trustedHost(addr, "SHA256:old", "", false); err != nil {
+		t.Fatal(err)
+	}
+	err := trustedHost(addr, "SHA256:new", "", false)
+	var changed *HostKeyChangedError
+	if !errors.As(err, &changed) || changed.Address != addr || changed.Old != "SHA256:old" || changed.New != "SHA256:new" {
+		t.Fatalf("unexpected host key error: %v", err)
+	}
+	if err := trustedHost(addr, "SHA256:new", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := trustedHost(addr, "SHA256:new", "", false); err != nil {
+		t.Fatal(err)
 	}
 }
 

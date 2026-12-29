@@ -12,7 +12,7 @@ type Props = {
   terminalProfiles: TerminalPreset[]
   managePresets: () => void
   busy: boolean
-  connect: (item: Profile, password: string) => Promise<void>
+  connect: (item: Profile, password: string, trustHostKey?: boolean) => Promise<void>
   save: (item: Profile) => Promise<boolean>
   pick: (item: Profile) => void
   quick: (item: Profile) => void
@@ -38,6 +38,7 @@ export function Connect({ initial, recent, groups, terminalProfiles, managePrese
   const [credentialID] = useState(initial.id)
   const [loading, setLoading] = useState(!!credentialID)
   const [saving, setSaving] = useState(false)
+  const [hostKeyChange, setHostKeyChange] = useState<{old:string; next:string} | null>(null)
   const ssh = draft.protocol === 'ssh'
   const presets = terminalProfiles.filter(p => p.protocol === 'any' || p.protocol === draft.protocol)
   // The selection is local to this form. Replacing a template never updates a draft.
@@ -119,10 +120,34 @@ export function Connect({ initial, recent, groups, terminalProfiles, managePrese
       await connect({...item, keyPassword}, password)
       setPassword('')
     } catch (e) {
+      const message = String(e)
+      const match = /SSH 主机密钥已变化:\s*address=.*?\s+old=(\S+)\s+new=(\S+)/.exec(message)
+      if (match) {
+        setHostKeyChange({old:match[1], next:match[2]})
+        setError('')
+      } else setError(message)
+    } finally { setSaving(false) }
+  }
+  async function replaceHostKey() {
+    if (!hostKeyChange || saving) return
+    const updated = profile({...draft, fingerprint:''})
+    setSaving(true); setHostKeyChange(null); setError('')
+    try {
+      await connect(updated, password, true)
+      if (updated.id) await save(updated)
+      setDraft(updated)
+      setPassword('')
+    } catch (e) {
       setError(String(e))
     } finally { setSaving(false) }
   }
   return <div className="start-page">
+    {hostKeyChange && <dialog open className="host-key-dialog">
+      <h3>SSH 主机密钥已变化</h3>
+      <p>这台设备返回了新的主机密钥。确认设备身份后再更新记录。</p>
+      <dl><dt>旧指纹</dt><dd>{hostKeyChange.old}</dd><dt>新指纹</dt><dd>{hostKeyChange.next}</dd></dl>
+      <div className="paste-actions"><button className="secondary" onClick={() => setHostKeyChange(null)}>取消</button><button className="primary" onClick={() => void replaceHostKey()}>更新并重连</button></div>
+    </dialog>}
     <div className="start-content">
       <div className="intro">
         <NetworkArt/>

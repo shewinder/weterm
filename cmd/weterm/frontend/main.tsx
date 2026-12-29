@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Terminal } from '@xterm/xterm'
 import {
@@ -40,6 +40,7 @@ function App() {
   const [busy, setBusy] = useState(true)
   const [connecting, setConnecting] = useState(false)
   const [duplicating, setDuplicating] = useState(false)
+  const [tabMenu, setTabMenu] = useState<{id:string; x:number; y:number} | null>(null)
   const [error, setError] = useState('')
   const [ready, setReady] = useState(false)
   const writable = useRef(false)
@@ -166,12 +167,12 @@ function App() {
     } else setCollapsed(side === panel && !collapsed)
     setPanel(side)
   }
-  async function connect(item: Profile, password: string) {
+  async function connect(item: Profile, password: string, trustHostKey = false) {
     if (connecting) return
     setConnecting(true); setError('')
     try {
       const {host,port,protocol,enter,backspace,encoding,username,fingerprint,keyPath,keyPassword,terminalType,userPrompts,passwordPrompts} = item
-      const id = await bridge.connectManual({host,port,protocol,enter,backspace,encoding,username,fingerprint,keyPath,keyPassword,password,terminalType,userPrompts,passwordPrompts})
+      const id = await bridge.connectManual({host,port,protocol,enter,backspace,encoding,username,fingerprint:trustHostKey ? '' : fingerprint,keyPath,keyPassword,password,terminalType,userPrompts,passwordPrompts,trustHostKey})
       setMeta(old => ({...old, [id]:{profile:profile(item)}}))
       await refresh(); select(id)
       await store(lib => ({...lib, recent:addRecent(lib.recent,item)}))
@@ -230,6 +231,49 @@ function App() {
     } catch (e) { setError(String(e)) }
     finally { setBusy(false) }
   }
+  async function closeTabs(closeIDs: string[]) {
+    const targets = [...new Set(closeIDs)].filter(id => ids.includes(id))
+    if (!targets.length || busy) return
+    const managed = tabs.filter(tab => targets.includes(tab.id) && (tab.managed || tab.offered))
+    if (managed.length && !window.confirm(`将关闭 ${targets.length} 个标签，其中 ${managed.length} 个已委托给 Agent，连接也会断开。继续吗？`)) return
+    setBusy(true); setError(''); setTabMenu(null)
+    try {
+      for (const id of targets) await bridge.closeSession(id)
+      await refresh()
+      if (targets.includes(active)) {
+        const next = ids.find(id => !targets.includes(id))
+        select(next ?? '')
+      }
+    } catch (e) { setError(String(e)); await refresh() }
+    finally { setBusy(false) }
+  }
+  function openTabMenu(e: MouseEvent, id: string) {
+    e.preventDefault()
+    select(id)
+    setTabMenu({id, x:Math.max(8,Math.min(e.clientX, window.innerWidth - 210)), y:Math.max(8,Math.min(e.clientY, window.innerHeight - 190))})
+  }
+  function runTabMenu(action: 'duplicate' | 'others' | 'right') {
+    if (!tabMenu) return
+    const index = ids.indexOf(tabMenu.id)
+    const id = tabMenu.id
+    setTabMenu(null)
+    if (index < 0) return
+    if (action === 'duplicate') { void duplicateTab(); return }
+    void closeTabs(action === 'others' ? ids.filter(tabID => tabID !== id) : ids.slice(index + 1))
+  }
+  useEffect(() => {
+    if (!tabMenu) return
+    const dismiss = (e: PointerEvent) => {
+      if (!(e.target instanceof Element) || !e.target.closest('.tab-context-menu')) setTabMenu(null)
+    }
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setTabMenu(null) } }
+    window.addEventListener('pointerdown', dismiss, true)
+    window.addEventListener('keydown', escape, true)
+    return () => {
+      window.removeEventListener('pointerdown', dismiss, true)
+      window.removeEventListener('keydown', escape, true)
+    }
+  }, [tabMenu])
 
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
@@ -297,7 +341,7 @@ function App() {
       <div className="tabs">
         <div className="strip">
           <div className="tab" data-active={!active}><button ref={!active ? activeTab : null} className="home-tab" onClick={() => select('')}><House/>开始</button></div>
-          {tabs.map(({id,managed}) => <div key={id} className="tab" data-active={active === id}>
+          {tabs.map(({id,managed}) => <div key={id} className="tab" data-active={active === id} onContextMenu={e => openTabMenu(e,id)}>
             <button ref={active === id ? activeTab : null} disabled={busy} title={meta[id]?.profile ? endpoint(meta[id].profile!) : id} data-tab={id}
               onClick={() => select(id)}>{managed ? <Bot/> : <TerminalSquare/>}<TabLabel id={id} meta={meta[id]}/>{unread.has(id) && <i className="dot"/>}</button>
             <button className="close" aria-label={`关闭 ${id}`} disabled={busy} data-close={id} onClick={() => closeTab(id)}><X/></button>
@@ -310,6 +354,12 @@ function App() {
         </button>}
         <button className="collapse" title="切换侧栏 (Ctrl+Shift+B)" aria-label="切换侧栏" onClick={() => togglePanel(panel)}><PanelLeft/></button>
       </div>
+      {tabMenu && <div className="tab-context-menu" role="menu" aria-label="标签操作" style={{left:tabMenu.x,top:tabMenu.y}} onContextMenu={e => e.preventDefault()}>
+        <button role="menuitem" disabled={busy || connecting || duplicating} onClick={() => runTabMenu('duplicate')}><CopyPlus/>复制标签</button>
+        <hr/>
+        <button role="menuitem" disabled={busy || ids.length < 2} onClick={() => runTabMenu('others')}>关闭其他标签</button>
+        <button role="menuitem" disabled={busy || ids.indexOf(tabMenu.id) === ids.length - 1} onClick={() => runTabMenu('right')}>关闭右侧标签</button>
+      </div>}
       {current && !meta[active]?.offline &&
         <div className="control" role="group" aria-label="会话控制">
         <strong>MCP</strong>

@@ -134,6 +134,12 @@ section { grid-area:2/3; display:flex; flex-direction:column; min-width:0; }
 .tabs > button { flex:none; margin:0 8px; width:27px; height:27px; }
 .tabs .duplicate-tab { margin-left:0; }
 .tabs .collapse { margin-left:auto; }
+.tab-context-menu { position:fixed; z-index:30; width:196px; padding:5px; border:1px solid #384451; border-radius:7px; background:var(--panel); box-shadow:0 12px 32px #05081099; }
+.tab-context-menu button { width:100%; display:flex; align-items:center; gap:9px; padding:8px 10px; text-align:left; background:transparent; border:0; }
+.tab-context-menu button:hover:enabled { background:#27343e; }
+.tab-context-menu button:disabled { opacity:.42; }
+.tab-context-menu button svg { width:15px; height:15px; }
+.tab-context-menu hr { border:0; border-top:1px solid var(--line); margin:4px 2px; }
 footer { grid-row:3; gap:8px; padding:0 13px; color:#9faebc; border-top:1px solid var(--line); font-size:12px; white-space:nowrap; }
 footer .divider { height:12px; width:1px; background:#39424b; margin:0 6px; }
 footer button { height:100%; padding:0 6px; }
@@ -229,6 +235,9 @@ dialog { color:var(--ink); background:var(--panel); width:min(460px,92vw); max-h
 dialog::backdrop { background:#03080e99; }
 dialog h3 { display:flex; align-items:center; justify-content:space-between; margin-bottom:18px; font-size:16px; }
 dialog p { margin:12px 0; font-size:13px; color:var(--muted); line-height:1.8; overflow-wrap:anywhere; }
+.host-key-dialog dl { margin:16px 0; display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px 12px; font:12px var(--mono); }
+.host-key-dialog dt { color:var(--muted); }
+.host-key-dialog dd { margin:0; overflow-wrap:anywhere; }
 .term-menu { position:fixed; inset:auto; margin:0; width:196px; padding:5px; border-radius:7px; }
 .term-menu::backdrop { background:transparent; }
 .term-menu button { width:100%; justify-content:space-between; padding:7px 10px; }
