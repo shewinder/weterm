@@ -12,9 +12,10 @@ import (
 // All mutable fields below are guarded by networkTabs.mu. A fresh grant is
 // allocated on each handoff. Old requests cannot follow a later handoff.
 type deviceAgent struct {
-	n       *networkTabs
-	name    string
-	changed func()
+	n        *networkTabs
+	name     string
+	internal bool
+	changed  func()
 }
 
 type grant struct {
@@ -39,6 +40,20 @@ func (n *networkTabs) attach(changed func()) *deviceAgent {
 	n.agents[a.name] = a
 	return a
 }
+func (n *networkTabs) attachAPI(changed func()) *deviceAgent {
+	n.mu.Lock()
+	if n.agents == nil {
+		n.agents = make(map[string]*deviceAgent)
+	}
+	n.nextAgent++
+	a := &deviceAgent{n: n, name: "API", internal: true, changed: changed}
+	n.agents[a.name] = a
+	n.mu.Unlock()
+	if changed != nil {
+		changed()
+	}
+	return a
+}
 func (a *deviceAgent) detach() {
 	n := a.n
 	n.mu.Lock()
@@ -55,7 +70,9 @@ func (n *networkTabs) peers() []string {
 	defer n.mu.Unlock()
 	names := make([]string, 0, len(n.agents))
 	for name := range n.agents {
-		names = append(names, name)
+		if a := n.agents[name]; !a.internal {
+			names = append(names, name)
+		}
 	}
 	slices.Sort(names)
 	return names

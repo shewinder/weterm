@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -104,7 +105,7 @@ func agentHandler(next http.Handler, remote bool, token string) http.Handler {
 		next = bearerAuth(token, next)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/mcp" {
+		if r.URL.Path != "/mcp" && r.URL.Path != apiBase && !strings.HasPrefix(r.URL.Path, apiBase+"/") {
 			http.NotFound(w, r)
 			return
 		}
@@ -211,7 +212,14 @@ func (b *WeTermBridge) listenMCPLocked(remote bool, token string, port int) erro
 
 func (b *WeTermBridge) serveMCPLocked(l net.Listener, remote bool, token string) {
 	b.mcpListenError = ""
-	handler, detach := newDeviceHTTP(&b.network, b.mcpTabsChanged)
+	mcpHandler, detachMCP := newDeviceHTTP(&b.network, b.mcpTabsChanged)
+	apiAgent := b.network.attachAPI(b.mcpTabsChanged)
+	handler := http.NewServeMux()
+	handler.Handle("/mcp", mcpHandler)
+	api := newAgentAPI(apiAgent)
+	handler.Handle(apiBase, api)
+	handler.Handle(apiBase+"/", api)
+	detach := func() { detachMCP(); apiAgent.detach() }
 	srv := &http.Server{Handler: agentHandler(handler, remote, token), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 32 << 10}
 	s := &mcpService{srv, l, detach, remote, token}
 	b.mcp = s

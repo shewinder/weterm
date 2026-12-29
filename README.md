@@ -61,6 +61,32 @@ xterm.js 是唯一的屏幕解释器。写入回调后读取 active buffer 的 b
 
 `dev.ps1 -Smoke` 通过本机回环 Telnet 和 MCP HTTP 检查首屏、托管及屏幕回传。
 
+## HTTP API · Agent 直接接入
+
+把 `http://127.0.0.1:18765/api/v1` 交给本机 Agent，让它先 GET 这个地址。`GET /api/v1` 和 `GET /api/v1/help` 直接返回 JSON 使用说明，包含接管流程、接口参数、请求示例和响应字段，不会接管终端。更改过监听端口时请替换 `18765`。
+
+WeTerm 在现有监听端口同时提供普通 JSON API，不需要 MCP 客户端。远程模式下请使用可达的主机地址，帮助和操作接口均需 `Authorization: Bearer <令牌>`。API 调用共用一个控制身份，不要求注册 Agent。请求断开不会主动释放已经托管的会话；`release` 保留连接，桌面公开委托的标签恢复等待接管，API 新建的标签恢复人工控制。
+
+| 方法和路径 | 用途 |
+| --- | --- |
+| `GET /sessions` | 列出 API 自己建立及当前委托给它的会话 |
+| `POST /sessions` | 新建 SSH / Telnet 连接并开始托管 |
+| `GET /sessions/{id}?since=0&wait_ms=1000&quiet_ms=120` | 读取输出增量和当前屏幕 |
+| `POST /sessions/{id}/interact` | 发送动作并读取输出 |
+| `POST /sessions/{id}/release` | 释放控制权，保留连接 |
+| `DELETE /sessions/{id}` | 关闭 API 建立且仍由 API 控制的连接 |
+
+例如，创建 Telnet 会话：
+
+```http
+POST /api/v1/sessions
+Content-Type: application/json
+
+{"host":"192.0.2.10","protocol":"telnet","port":23,"wait_ms":1000}
+```
+
+交互动作格式与 MCP 相同：`{"actions":[{"line":"display version"}],"wait_ms":1000}`。返回值包含 `session_id`、`new_output`、`screen`、`revision`、`screen_pending` 等字段。读取时把上次的 revision 作为 `since`；如果 `screen_pending` 为 true，稍后继续 GET，不要重发输入。错误统一返回 `{"error":{"code":"...","message":"..."}}`。未知 JSON 字段会忽略。
+
 ## MCP · 桌面会话接入
 
 先启动 `dist/WeTerm.exe`，点击右上角「MCP」确认服务已就绪。同一 Windows 用户只运行一个正常实例。WeTerm 内置 MCP Streamable HTTP 服务，默认只监听本机回环地址 `http://127.0.0.1:18765/mcp`。Agent 配置直接使用 URL：

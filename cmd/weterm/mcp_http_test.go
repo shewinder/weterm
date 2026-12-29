@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +16,59 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func TestAgentAPIHelp(t *testing.T) {
+	b := &WeTermBridge{testWindow: true, mcpSettingsDir: t.TempDir(), mcpTabsChanged: func() {}}
+	defer b.stopMCP()
+	if err := b.restoreMCP(); err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	check := func(method, path, token string, want int) {
+		t.Helper()
+		base := strings.TrimSuffix(b.GetAgentAccess().URLs[0], "/mcp")
+		req, err := http.NewRequest(method, base+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("%s %s: got %d, want %d", method, path, resp.StatusCode, want)
+		}
+		if want == 405 && resp.Header.Get("Allow") != "GET" {
+			t.Fatal("help must be read-only")
+		}
+		if want != 200 {
+			return
+		}
+		var body json.RawMessage
+		if resp.Header.Get("Content-Type") != "application/json" || json.NewDecoder(resp.Body).Decode(&body) != nil ||
+			!bytes.Equal(body, bytes.TrimSpace(agentHelp)) {
+			t.Fatal("expected JSON API help at", path)
+		}
+	}
+	for _, path := range []string{"/api/v1", "/api/v1/", "/api/v1/help"} {
+		check("GET", path, "", 200)
+		check("POST", path, "", 405)
+	}
+	if err := b.SetRemoteAccess(true); err != nil {
+		t.Fatal(err)
+	}
+	check("GET", "/api/v1", "", 401)
+	check("GET", "/api/v1/help", b.GetAgentToken(), 200)
+	if len(b.Tabs()) != 0 || len(b.Peers()) != 0 {
+		t.Fatal("help created a session")
+	}
+}
 
 func TestAgentAuth(t *testing.T) {
 	if agentAddress(true, false, defaultMCPPort) != "0.0.0.0:18765" || agentAddress(false, false, defaultMCPPort) != "127.0.0.1:18765" || agentAddress(true, true, 0) != "127.0.0.1:0" {
@@ -37,6 +93,97 @@ func TestAgentAuth(t *testing.T) {
 				t.Fatal(method, w.Code, tc.want)
 			}
 		}
+	}
+}
+
+func TestAgentAPI(t *testing.T) {
+	opts, inputs, stop := deviceFixture(t, "telnet")
+	defer close(stop)
+	b := &WeTermBridge{mcpTabsChanged: func() {}}
+	b.network.notify = func(string) {}
+	defer b.network.shutdown()
+	agent := b.network.attachAPI(func() {})
+	defer agent.detach()
+	mux := http.NewServeMux()
+	mux.Handle("/api/v1/", newAgentAPI(agent))
+	srv := httptest.NewServer(agentHandler(mux, true, "fixture-token"))
+	defer srv.Close()
+	client := &http.Client{Timeout: 3 * time.Second}
+	call := func(method, path, body string, want int, out any) {
+		t.Helper()
+		req, err := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer fixture-token")
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("%s %s: status %d, want %d", method, path, resp.StatusCode, want)
+		}
+		if out != nil {
+			if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	call(http.MethodGet, "/api/v1/sessions", "", http.StatusOK, &deviceList{})
+	var opened result
+	call(http.MethodPost, "/api/v1/sessions", fmt.Sprintf(`{"host":%q,"protocol":"telnet","port":%d,"wait_ms":50,"extra":"ignored"}`, opts.Host, opts.Port), http.StatusOK, &opened)
+	if opened.ID == "" || opened.State != "open" {
+		t.Fatalf("open: %+v", opened)
+	}
+	if peers := b.Peers(); len(peers) != 0 {
+		t.Fatalf("internal API identity leaked as MCP peer: %v", peers)
+	}
+	var listed deviceList
+	call(http.MethodGet, "/api/v1/sessions", "", http.StatusOK, &listed)
+	if len(listed.Sessions) != 1 || listed.Sessions[0].ID != opened.ID || !listed.Sessions[0].Managed {
+		t.Fatalf("list: %+v", listed)
+	}
+	call(http.MethodPost, "/api/v1/sessions/"+opened.ID+"/interact", `{"actions":[{"line":"show status"}],"wait_ms":0,"unknown":true}`, http.StatusOK, &result{})
+	select {
+	case got := <-inputs:
+		if got != "show status\r\n" {
+			t.Fatalf("input %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("device did not receive input")
+	}
+	call(http.MethodPost, "/api/v1/sessions/"+opened.ID+"/release", "", http.StatusOK, &closed{})
+	call(http.MethodGet, "/api/v1/sessions/"+opened.ID+"?wait_ms=0", "", http.StatusNotFound, nil)
+	if _, err := b.Exchange(opened.ID, "manual", 0); err != nil {
+		t.Fatalf("release did not restore desktop control: %v", err)
+	}
+	call(http.MethodDelete, "/api/v1/sessions/"+opened.ID, "", http.StatusBadRequest, nil)
+
+	resp, err := client.Get(srv.URL + "/api/v1/sessions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("auth status %d", resp.StatusCode)
+	}
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/sessions", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer fixture-token")
+	req.Header.Set("Origin", "https://example.test")
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin status %d", resp.StatusCode)
 	}
 }
 
