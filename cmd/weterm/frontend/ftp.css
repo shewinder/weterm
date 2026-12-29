@@ -4,6 +4,9 @@
 .ftp fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 9px; min-width: 0; }
 .ftp input, .ftp select { min-width: 0; font: inherit; padding: 6px; color: #e1eaf2; border: 1px solid #34404d; background: var(--canvas); border-radius: 4px; }
 .ftp label { display: flex; gap: 8px; align-items: center; }
+.ftp-fields { display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ftp-fields label { display: grid; gap: 5px; }
+.ftp input[type=number] { flex: 1; }
 .ftp :disabled { opacity: .55; cursor: default; }
 .ftp-heading, .ftp-row, .ftp-switch { display: flex; align-items: center; gap: 7px; }
 .ftp-heading { margin-bottom: 16px; }
@@ -12,10 +15,19 @@
 .ftp-row { min-width: 0; padding: 4px 0; }
 .ftp-row :is(code, span, input, select) { min-width: 0; flex: 1; }
 .ftp small { display: block; margin-top: 4px; font-size: 11px; }
-.ftp-note { color: #e7bd7c; line-height: 1.65; padding: 6px 0; }
 .ftp .ftp-stop { margin: 8px 0; width: 100%; color: #ffbfaa; border-color: #835644; }
+.ftp-actions { display: flex; gap: 8px; }
+.ftp-actions > button { flex: 1; min-height: 34px; }
 .ftp-switch { padding: 14px 0 8px; border-top: 1px solid var(--line); margin-top: 14px; }
 .ftp-switch button:last-child:not([aria-pressed]) { margin-left: auto; }
 .ftp-log, .ftp-task { line-height: 1.6; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .ftp progress { width: 100%; height: 6px; accent-color: var(--accent); }
 .ftp p { color: #98aabf; }
+
+.ftp-drop { position:fixed; z-index:40; pointer-events:none; display:flex; flex-direction:column;
+  align-items:center; justify-content:center; gap:10px; padding:24px; text-align:center;
+  background:#102b29eb; outline:2px dashed var(--accent); outline-offset:-10px; color:var(--accent); }
+.ftp-drop .lucide { width:32px; height:32px; }
+.ftp-drop strong { font-size:15px; }
+.ftp-drop small { max-width:100%; color:var(--ink); }
+.ftp-import { margin-bottom:12px; padding:10px; background:var(--tint); border-radius:6px; }

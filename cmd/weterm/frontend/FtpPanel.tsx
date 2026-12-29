@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { WeTermBridge as bridge, type Address, type Status, type File as SharedFile } from './adapter'
+import { WeTermBridge as bridge, type Address, type Status, type Preferences as FTPPreferences, type File as SharedFile } from './adapter'
+import { useFtpDrop } from './FtpDrop'
 import './ftp.css'
 
 type Props = {
@@ -24,9 +25,11 @@ export function FtpPanel({ active, visible, hide, onRunning }: Props) {
   const [local, setLocal] = useState('')
   const [directory, setDirectory] = useState('')
   const [port, setPort] = useState('21')
-  const [upload, setUpload] = useState(false)
-  const [remoteFile, setRemoteFile] = useState('')
+  const [autoStart, setAutoStart] = useState(false)
+  const [user, setUser] = useState('')
   const [password, setPassword] = useState('')
+  const [shownPassword, setShownPassword] = useState('')
+  const [loaded, setLoaded] = useState(false)
   const [files, setFiles] = useState<SharedFile[]>([])
   const [view, setView] = useState('文件')
   const [busy, setBusy] = useState(false)
@@ -35,27 +38,54 @@ export function FtpPanel({ active, visible, hide, onRunning }: Props) {
   const [reload, setReload] = useState(0)
   const epoch = useRef(0)
   const running = !!status?.running
+  const folder = status?.running ? status.config.directory : directory
+  const [listError,setListError] = useState('')
+  const drop = useFtpDrop({folder, enabled:visible && loaded && !!status && !busy, setDirectory, run,
+    finish: (message, failure) => {
+      setView('文件'); setNotice(message); setError(failure)
+    },
+  })
+
+  // Load once. Address refreshes and tab changes must not overwrite the draft.
+  useEffect(() => {
+    if (!visible || loaded) return
+    let stale = false
+    bridge.ftpSettings().then(saved => {
+      if (stale) return
+      setIP(saved.ip)
+      setPort(String(saved.port))
+      setDirectory(saved.directory)
+      setAutoStart(saved.autoStart)
+      setUser(saved.user)
+      setPassword(saved.password)
+    }).catch(e => { if (!stale) setError(String(e)) })
+      .finally(() => { if (!stale) setLoaded(true) })
+    return () => { stale = true }
+  }, [visible, loaded])
 
   useEffect(() => {
-    if (!visible) { setPassword(''); setNotice(''); return }
+    if (!visible) { setShownPassword(''); setNotice(''); return }
     let stale = false
     Promise.all([bridge.ftpAddresses(), bridge.localIP(active)]).then(([items, recommended]) => {
       if (stale) return
       setAddresses(items)
       setLocal(recommended)
-      setIP(prev => items.some(a => a.ip === prev) ? prev : '')
     }).catch(e => { if (!stale) setError(String(e)) })
     return () => { stale = true }
   }, [visible, active, reload])
 
   // No periodic file scans. Refresh on demand or after a completed upload.
   useEffect(() => {
-    if (!running || !visible || view !== '文件') return
+    setListError('')
+    if (!visible || view !== '文件' || !folder || !status) { setFiles([]); return }
     let stale = false
-    bridge.ftpFiles().then(items => { if (!stale) setFiles(items) })
-      .catch(e => { if (!stale) setError(String(e)) })
-    return () => { stale = true }
-  }, [running, visible, view, status?.uploads, reload])
+    // A stopped server still has a workspace. Debounce edits to its path.
+    const timer = window.setTimeout(() => {
+      bridge.ftpFiles(folder).then(items => { if (!stale) setFiles(items) })
+        .catch(e => { if (!stale) { setFiles([]); setListError(String(e)) } })
+    }, running ? 0 : 250)
+    return () => { stale = true; clearTimeout(timer) }
+  }, [folder, running, visible, view, status?.uploads, reload, !!status])
 
   useEffect(() => {
     if (busy) return
@@ -68,7 +98,7 @@ export function FtpPanel({ active, visible, hide, onRunning }: Props) {
         setStatus(v)
         onRunning(v.running)
         if (v.running) timer = window.setTimeout(poll, visible ? 450 : 2000)
-        else setPassword('')
+        else setShownPassword('')
       } catch (e) {
         if (epoch.current === request) setError(String(e))
       }
@@ -92,46 +122,56 @@ export function FtpPanel({ active, visible, hide, onRunning }: Props) {
     try {
       if (text) await navigator.clipboard.writeText(text)
       else await bridge.copyFTPPassword()
-      setNotice(text ? '已复制' : '临时密码已复制，请在使用后清空剪贴板')
+      setNotice(text ? '已复制' : '密码已复制')
     } catch (e) { setError(String(e)) }
   }
   if (!visible) return null
+  const available = ip === '0.0.0.0' || addresses.some(a => a.ip === ip)
+  const settings: FTPPreferences = {ip, port:Number(port), directory, autoStart, user, password}
   const config = status?.config
   const shownIP = config?.ip === '0.0.0.0' ? (local || addresses.find(a => !a.ip.startsWith('127.'))?.ip || '0.0.0.0') : config?.ip
   const address = config && `${shownIP}:${config.port}`
   const command = config && `ftp ${shownIP}${config.port === 21 ? '' : ' ' + config.port}`
-  return <div className="ftp" aria-label="FTP 文件服务">
+  return <div className="ftp" aria-label="FTP 文件服务" {...drop.handlers}>
+    {drop.overlay}
     <div className="ftp-heading"><strong>FTP 文件服务</strong>
       <span>{running ? `${status.clients} 个连接` : '未启动'}</span>
-      <button aria-label="收起 FTP 面板" title="收起面板，不停止服务" onClick={hide}>×</button>
+      <button aria-label="收起 FTP 面板" title="收起 FTP 面板" onClick={hide}>×</button>
     </div>
+    {drop.feedback}
     {running && config ? <>
       <div className="ftp-row"><code>{config.ip === '0.0.0.0' ? `所有 IPv4 网卡 · ${address}` : address}</code><button onClick={() => copy(shownIP!)}>复制 IP</button>
         <button title={command} onClick={() => copy(command!)}>复制连接命令</button></div>
       <div className="ftp-row">用户 <code>{status.user}</code><button onClick={() => copy(status.user)}>复制</button></div>
-      <div className="ftp-row">密码 <code>{password || '••••••••••••'}</code>
-        <button disabled={busy} onClick={() => run(async () => setPassword(password ? '' : await bridge.ftpPassword()))}>{password ? '隐藏' : '显示'}</button>
+      <div className="ftp-row">密码 <code>{shownPassword || '••••••••••••'}</code>
+        <button disabled={busy} onClick={() => run(async () => {
+          setShownPassword(shownPassword ? '' : await bridge.ftpPassword())
+        })}>{shownPassword ? '隐藏' : '显示'}</button>
         <button onClick={() => copy('')}>复制</button></div>
-      <div className="ftp-row"><span>{config.upload ? '允许新增文件' : '只读'} · {config.directory}</span>
+      <div className="ftp-row"><span>{config.directory}</span>
         <button onClick={() => run(bridge.openFTPDirectory)}>打开目录</button></div>
       <button className="ftp-stop" disabled={busy} onClick={() => run(async () => {
-        await bridge.stopFTP(); setPassword(''); setFiles([]); setView('记录')
-        setRemoteFile(''); setUpload(false)
-      })}>停止服务并断开连接</button>
-      <div className="ftp-note">收起面板不会停止服务。FTP 明文传输，用完请停止。</div>
-    </> : <form onSubmit={e => {
+        await bridge.stopFTP(); setShownPassword(''); setFiles([]); setView('记录')
+      })}>停止服务</button>
+    </> : <form autoComplete="off" onSubmit={e => {
       e.preventDefault()
+      if (busy || !loaded || !available || !directory) return
       void run(async () => {
-        await bridge.startFTP({ ip, port: Number(port), directory, upload })
+        await bridge.startFTP(settings)
         setView('文件'); setFiles([])
       })
     }}>
-      <fieldset disabled={busy}>
-        <label>监听网卡</label>
+      <fieldset disabled={busy || !loaded}>
+        <div className="ftp-fields">
+          <label>用户名<input aria-label="FTP 用户名" value={user} placeholder="留空随机生成" maxLength={64} onChange={e => setUser(e.target.value)}/></label>
+          <label>密码<input aria-label="FTP 密码" type="password" autoComplete="new-password" value={password} placeholder="留空随机生成" maxLength={256} onChange={e => setPassword(e.target.value)}/></label>
+        </div>
+        <label htmlFor="ftp-ip">监听网卡</label>
         <div className="ftp-row">
-          <select required value={ip} onChange={e => setIP(e.target.value)} aria-label="FTP 监听网卡">
+          <select id="ftp-ip" required value={ip} onChange={e => setIP(e.target.value)} aria-label="FTP 监听网卡">
             <option value="">请选择本机 IPv4</option>
             <option value="0.0.0.0">所有 IPv4 网卡</option>
+            {ip && !available && <option value={ip} disabled>{ip} · 不可用</option>}
             {addresses.map(a => <option key={`${a.ip}:${a.name}`} value={a.ip}>
               {a.ip === local ? '当前会话 · ' : ''}{a.ip} · {a.name}
             </option>)}
@@ -142,32 +182,32 @@ export function FtpPanel({ active, visible, hide, onRunning }: Props) {
           <button type="button" onClick={() => setIP(local)}>使用当前会话地址 {local}</button>}
         {ip.startsWith('127.') && <small>回环地址仅限本机测试，外部设备无法连接。</small>}
         <label>控制端口 <input type="number" min="1" max="65535" value={port} required onChange={e => setPort(e.target.value)}/></label>
-        <label>专用共享目录</label>
+        <label htmlFor="ftp-directory">专用共享目录</label>
         <div className="ftp-row">
-          <input aria-label="共享目录" placeholder="选择本地文件夹" value={directory} readOnly/>
+          <input id="ftp-directory" aria-label="共享目录" placeholder="输入或选择本地文件夹" value={directory}
+            onChange={e => setDirectory(e.target.value)}/>
           <button type="button" onClick={() => run(async () => {
             const dir = await bridge.chooseFTPDirectory()
-            if (dir) { setDirectory(dir); setUpload(false) }
+            if (dir) setDirectory(dir)
           })}>浏览…</button>
         </div>
-        <label><input type="checkbox" checked={upload} onChange={e => setUpload(e.target.checked)}/> 允许设备上传新文件（不覆盖）</label>
-        <div className="ftp-note">目录顶层的普通文件将可下载，不共享子目录。FTP 密码和内容均为明文，仅在可信网络使用。</div>
-        <button className="connect" disabled={!ip || !directory}>启动临时 FTP 服务</button>
+        <label><input type="checkbox" name="ftpAutoStart" checked={autoStart} onChange={e => setAutoStart(e.target.checked)}/> 打开 WeTerm 时启动 FTP</label>
+        <div className="ftp-actions">
+          <button type="button" onClick={() => run(async () => {
+            await bridge.saveFTPSettings(settings)
+            setNotice('FTP 设置已保存')
+          })}>保存设置</button>
+          <button className="connect" disabled={!available || !directory}>启动 FTP 服务</button>
+        </div>
       </fieldset>
     </form>}
     {error && <div role="alert">{error}</div>}
     {notice && <small role="status">{notice}</small>}
     <div className="ftp-switch">
       {['文件','传输','记录'].map(v => <button key={v} aria-pressed={v === view} onClick={() => setView(v)}>{v}</button>)}
-      {running && view === '文件' && <button onClick={() => setReload(n => n + 1)}>刷新</button>}
+      {folder && view === '文件' && <button onClick={() => setReload(n => n + 1)}>刷新</button>}
     </div>
-    {running && config?.upload && view === '文件' && <div className="ftp-row">
-      <input value={remoteFile} aria-label="设备上的文件名" placeholder="设备上的文件名，如 device.log"
-        onChange={e => setRemoteFile(e.target.value)}/>
-      <button disabled={!simpleName.test(remoteFile)} title="仅复制示例命令，不会发送至设备"
-        onClick={() => copy(`put ${remoteFile}`)}>复制 PUT</button>
-    </div>}
-    {view === '文件' && (!running || !files.length ? <p>{running ? '暂无可共享文件' : '启动后显示文件列表'}</p> :
+    {view === '文件' && (listError || !files.length ? <p>{listError || '可拖入文件到此面板'}</p> :
       files.map(f => <div key={f.name} className="ftp-row">
         <span>{f.name}<small>{size(f.size)}</small></span>
         <button onClick={() => copy(f.name)}>文件名</button>

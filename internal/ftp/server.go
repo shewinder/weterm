@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	server "github.com/fclairamb/ftpserverlib"
 	"github.com/spf13/afero"
@@ -26,8 +28,42 @@ type Config struct {
 	IP        string `json:"ip"`
 	Port      int    `json:"port"`
 	Directory string `json:"directory"`
-	Upload    bool   `json:"upload"`
+	ReadOnly  bool   `json:"-"` // Internal restriction for the smoke fixture only.
 }
+
+// Credentials are start parameters, never part of the status snapshot.
+type Preferences struct {
+	Config
+	User      string `json:"user"`
+	Password  string `json:"password"`
+	AutoStart bool   `json:"autoStart"`
+}
+
+// Saving a preset does not require the VPN adapter or directory to be online.
+func (p Preferences) Validate() error {
+	if p.Port < 1 || p.Port > 65535 {
+		return errors.New("控制端口必须在 1–65535 之间")
+	}
+	if p.IP != "" && net.ParseIP(p.IP).To4() == nil {
+		return errors.New("请选择本地 IPv4 地址")
+	}
+	if p.Directory != "" && !validDirectory(p.Directory) {
+		return errors.New("请选择本地专用共享目录，不能共享整个磁盘")
+	}
+	if strings.TrimSpace(p.User) != p.User || utf8.RuneCountInString(p.User) > 64 || strings.IndexFunc(p.User, unicode.IsControl) >= 0 {
+		return errors.New("请检查 FTP 用户名，不能包含首尾空格或控制字符")
+	}
+	if utf8.RuneCountInString(p.Password) > 256 || strings.IndexFunc(p.Password, unicode.IsControl) >= 0 {
+		return errors.New("FTP 密码最多 256 个字符，不能包含控制字符")
+	}
+	return nil
+}
+
+func validDirectory(path string) bool {
+	dir := filepath.Clean(path)
+	return filepath.IsAbs(dir) && !strings.HasPrefix(dir, `\\`) && filepath.Dir(dir) != dir
+}
+
 type Address struct {
 	IP   string `json:"ip"`
 	Name string `json:"name"`
@@ -103,7 +139,11 @@ func credential(n int) string {
 	return hex.EncodeToString(p)
 }
 
-func (s *Service) Start(c Config) error {
+func (s *Service) Start(p Preferences) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	c := p.Config
 	addrs, err := Addresses()
 	if err != nil {
 		return err
@@ -111,16 +151,10 @@ func (s *Service) Start(c Config) error {
 	if c.IP != "0.0.0.0" && !slices.ContainsFunc(addrs, func(a Address) bool { return a.IP == c.IP }) {
 		return errors.New("请选择已启用网卡的本地 IPv4 地址")
 	}
-	if c.Port < 1 || c.Port > 65535 {
-		return errors.New("控制端口必须在 1–65535 之间")
-	}
-	if !filepath.IsAbs(c.Directory) || strings.HasPrefix(c.Directory, `\\`) {
+	if c.Directory == "" {
 		return errors.New("请选择本地专用共享目录")
 	}
 	c.Directory = filepath.Clean(c.Directory)
-	if filepath.Dir(c.Directory) == c.Directory {
-		return errors.New("不允许共享整个磁盘")
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || (s.current != nil && s.current.active()) {
@@ -135,9 +169,16 @@ func (s *Service) Start(c Config) error {
 		root.Close()
 		return fmt.Errorf("请检查端口占用与监听权限：%w", err)
 	}
+	user, password := p.User, p.Password
+	if user == "" {
+		user = "wt" + credential(3)
+	}
+	if password == "" {
+		password = credential(8)
+	}
 	d := &driver{
-		root: root, clients: make(map[uint32]server.ClientContext), password: credential(8),
-		status: Status{Running: true, Config: c, User: "wt" + credential(3), Tasks: []Task{}, Log: []string{}},
+		root: root, clients: make(map[uint32]server.ClientContext), password: password,
+		status: Status{Running: true, Config: c, User: user, Tasks: []Task{}, Log: []string{}},
 		settings: server.Settings{
 			Listener: ln, PublicHost: c.IP,
 			PassiveTransferPortRange: server.PortRange{Start: 50000, End: 50100},

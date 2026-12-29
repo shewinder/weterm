@@ -21,7 +21,6 @@ export interface Config {
   ip: string;
   port: number;
   directory: string;
-  upload: boolean;
 }
 
 export interface Delta {
@@ -34,6 +33,11 @@ export interface Delta {
 export interface File {
   name: string;
   size: number;
+}
+
+export interface ImportProgress {
+  bytes: number;
+  total: number;
 }
 
 export interface Options {
@@ -52,6 +56,16 @@ export interface Options {
   keyPath: string;
   keyPassword: string;
   trustHostKey?: boolean;
+}
+
+/** Credentials are start parameters, never part of the status snapshot. */
+export interface Preferences {
+  ip: string;
+  port: number;
+  directory: string;
+  user: string;
+  password: string;
+  autoStart: boolean;
 }
 
 /** Screen is the acknowledged terminal grid at a particular output revision. */
@@ -120,11 +134,15 @@ export const WeTermBridge = {
   duplicateTab: bind<[string], string>("WeTermBridge.DuplicateTab", (id: string) => [id]),
   exchange: bind<[string, string, number], Delta>("WeTermBridge.Exchange", (id: string, input: string, since: number) => [id, input, since]),
   ftpAddresses: bind<[], Address[]>("WeTermBridge.FTPAddresses", () => []),
-  ftpFiles: bind<[], File[]>("WeTermBridge.FTPFiles", () => []),
+  ftpFiles: bind<[string], File[]>("WeTermBridge.FTPFiles", (directory: string) => [directory]),
   ftpPassword: bind<[], string>("WeTermBridge.FTPPassword", () => []),
+  ftpSettings: bind<[], Preferences>("WeTermBridge.FTPSettings", () => []),
+  ftpStartupError: bind<[], string>("WeTermBridge.FTPStartupError", () => []),
   ftpStatus: bind<[], Status>("WeTermBridge.FTPStatus", () => []),
   getAgentAccess: bind<[], AgentAccess>("WeTermBridge.GetAgentAccess", () => []),
   getAgentToken: bind<[], string>("WeTermBridge.GetAgentToken", () => []),
+  /** Local desktop only. Never redirect a pending drop to a different running share. */
+  importFTPFile: bind<[string, string, string], string>("WeTermBridge.ImportFTPFile", (directory: string, source: string, policy: string) => [directory, source, policy]),
   loadCredential: bind<[string], string>("WeTermBridge.LoadCredential", (id: string) => [id]),
   /**
    * LoadWorkspace returns the saved workspace document, or an empty string when
@@ -142,6 +160,7 @@ export const WeTermBridge = {
   resetAgentToken: bind<[], void>("WeTermBridge.ResetAgentToken", () => []),
   resizeManual: bind<[string, number, number], void>("WeTermBridge.ResizeManual", (id: string, cols: number, rows: number) => [id, cols, rows]),
   saveCredential: bind<[string, string], void>("WeTermBridge.SaveCredential", (id: string, password: string) => [id, password]),
+  saveFTPSettings: bind<[Preferences], void>("WeTermBridge.SaveFTPSettings", (c: Preferences) => [c]),
   /**
    * SaveWorkspace validates the document and replaces it atomically. Credentials
    * are kept separately in DPAPI protected files and never enter this document.
@@ -165,7 +184,7 @@ export const WeTermBridge = {
   smokeScreen: bind<[string], Screen>("WeTermBridge.SmokeScreen", (id: string) => [id]),
   /** The initial tab and its duplicates each get an independent echo stream. */
   smokeTerminal: bind<[], string>("WeTermBridge.SmokeTerminal", () => []),
-  startFTP: bind<[Config], void>("WeTermBridge.StartFTP", (c: Config) => [c]),
+  startFTP: bind<[Preferences], void>("WeTermBridge.StartFTP", (c: Preferences) => [c]),
   stopFTP: bind<[], void>("WeTermBridge.StopFTP", () => []),
   tabs: bind<[], Tab[]>("WeTermBridge.Tabs", () => []),
   testWindow: bind<[], boolean>("WeTermBridge.TestWindow", () => []),
@@ -175,6 +194,7 @@ export const WeTermBridge = {
 
 /** Events sent by the Go side. Subscribe with `events.name.on(listener)`. */
 export const events = {
+  ftpImportProgress: event<ImportProgress>("ftp-import-progress"),
   outputReady: event<string>("output-ready"),
   tabsChanged: event<boolean>("tabs-changed"),
 } as const;

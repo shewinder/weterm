@@ -1,4 +1,4 @@
-﻿import type { Terminal } from '@xterm/xterm'
+import type { Terminal } from '@xterm/xterm'
 import { WeTermBridge as bridge, type Screen } from './adapter'
 import { addRecent, currentProfile, defaults, loadLibrary, parseTarget, profile, restoreWorkspace, serialize } from './profiles'
 
@@ -495,19 +495,31 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   await wait('focus neighbor', () => active(a) && focused(a) && !terminals.has(c))
 
   click('.ftp-toggle')
-  await wait('loopback option', () => !!document.querySelector('.ftp select option[value="127.0.0.1"]'))
+  await wait('loopback option', () => !!document.querySelector('.ftp select:enabled option[value="127.0.0.1"]'))
   check(!!document.querySelector('.ftp select option[value="0.0.0.0"]'), 'FTP wildcard bind option missing')
   await bridge.smokePreview('ftp')
-  const ip = document.querySelector<HTMLSelectElement>('.ftp select')!
-  ip.value = '127.0.0.1'
-  ip.dispatchEvent(new Event('change', { bubbles: true }))
-  check(!document.querySelector<HTMLInputElement>('.ftp input[type="checkbox"]')?.checked, 'FTP must default to read-only')
-  click('.ftp input[readonly] + button')
+  const ftpUser = '[aria-label="FTP 用户名"]', ftpPass = '[aria-label="FTP 密码"]'
+  input(ftpUser,'smoke-user')
+  input(ftpPass,'smoke-password')
+  choose('.ftp select','0.0.0.0')
+  const autoStart = document.querySelector<HTMLInputElement>('.ftp [name=ftpAutoStart]')!
+  check(!autoStart.checked && document.querySelectorAll('.ftp input[type=checkbox]').length === 1, 'FTP auto-start must be opt-in')
+  autoStart.click()
+  click('#ftp-directory + button')
   await wait('FTP fixture folder', () => !!document.querySelector('.ftp .connect:enabled'))
+  check(autoStart.checked, 'Selecting a directory reset auto-start')
+  click('.ftp-actions button[type=button]')
+  await wait('save without listening', () => document.querySelector('.ftp [role=status]')?.textContent === 'FTP 设置已保存')
+  check(!(await bridge.ftpStatus()).running, 'Saving FTP settings started the server')
+  check(document.querySelector<HTMLSelectElement>('.ftp select')?.value === '0.0.0.0', 'Wildcard lost on refresh')
+  choose('.ftp select','127.0.0.1')
   click('.ftp .connect')
   await wait('FTP start', () => !!document.querySelector('.ftp-stop:enabled'))
   const ftp = await bridge.ftpStatus()
-  check(ftp.running && ftp.config.ip === '127.0.0.1' && !ftp.config.upload, 'Wrong FTP configuration')
+  check(ftp.running && ftp.config.ip === '127.0.0.1' && ftp.user === 'smoke-user', 'Wrong FTP configuration')
+  check(!document.querySelector('.ftp .ftp-row input') && !!document.querySelector('.ftp-switch button[aria-pressed=true]'), 'Unexpected FTP file controls')
+  check(await bridge.ftpPassword() === 'smoke-password', 'FTP preset credentials lost')
+  check(!JSON.stringify(ftp).includes('smoke-password'), 'FTP status exposed password')
   click('.ftp-heading button')
   await wait('FTP background indicator', () => !!document.querySelector('.ftp-toggle[data-running="true"][aria-expanded="false"]'))
   click('.ftp-toggle')
@@ -515,6 +527,14 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   click('.ftp-stop')
   await wait('FTP shutdown', () => !!document.querySelector('.ftp-toggle[data-running="false"]'))
   check(!(await bridge.ftpPassword()), 'FTP password not cleared')
+  check(document.querySelector<HTMLInputElement>(ftpPass)?.value === 'smoke-password', 'Preset lost on stop')
+  input(ftpPass,'')
+  click('.ftp .connect')
+  await wait('FTP random password start', () => !!document.querySelector('.ftp-stop:enabled'))
+  const generated = await bridge.ftpPassword()
+  check(!!generated && generated !== 'smoke-password', 'Expected generated password')
+  click('.ftp-stop')
+  await wait('FTP random password stop', () => document.querySelector<HTMLInputElement>(ftpPass)?.value === '')
   click('.ftp-heading button')
   click('.entry-tools [aria-label="删除会话配置"]')
   await wait('delete confirmation', () => !!document.querySelector('dialog[open] .danger'))

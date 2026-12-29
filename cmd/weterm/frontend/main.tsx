@@ -88,6 +88,8 @@ function App() {
       }
       await refresh()
       setMcpReady(await bridge.mcpReady())
+      const ftpError = await bridge.ftpStartupError()
+      if (ftpError) setError(previous => previous ? `${previous}；${ftpError}` : ftpError)
       setBusy(false)
       setReady(true)
       if (await bridge.smokeMode()) {

@@ -1,7 +1,6 @@
 package ftp
 
 import (
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -49,10 +48,15 @@ func (s *Service) Files() ([]File, error) {
 	if s.current == nil || !s.current.active() {
 		return out, nil
 	}
-	infos, err := list(s.current.root)
+	return sharedFiles(s.current.root)
+}
+
+func sharedFiles(root *os.Root) ([]File, error) {
+	infos, err := list(root)
 	if err != nil {
 		return nil, err
 	}
+	out := make([]File, 0, len(infos))
 	for _, i := range infos {
 		out = append(out, File{i.Name(), i.Size()})
 	}
@@ -113,11 +117,8 @@ func (f *clientFS) GetHandle(path string, flags int, offset int64) (server.FileT
 		task.Total = info.Size() - offset
 		tr.file, err = d.root.Open(name)
 	} else {
-		if !d.status.Config.Upload || flags&os.O_APPEND != 0 || offset != 0 {
+		if d.status.Config.ReadOnly || flags&os.O_APPEND != 0 || offset != 0 {
 			return nil, os.ErrPermission
-		}
-		if _, e := d.root.Lstat(name); !errors.Is(e, os.ErrNotExist) {
-			return nil, os.ErrExist
 		}
 		task.Direction = "取回到电脑"
 		task.Total = -1
@@ -193,15 +194,16 @@ func (t *transfer) Close() error {
 		err = os.ErrClosed
 	}
 	if t.temp != "" {
-		// A hard link publishes a complete upload atomically without replacing an
-		// existing file, even when two clients finish the same name concurrently.
+		// Rename publishes a complete upload atomically and replaces an existing file.
 		if err == nil && !t.failed.Load() {
-			err = d.root.Link(t.temp, t.name)
+			err = d.root.Rename(t.temp, t.name)
 			if err == nil {
 				d.status.Uploads++
 			}
 		}
-		_ = d.root.Remove(t.temp)
+		if err != nil || t.failed.Load() {
+			_ = d.root.Remove(t.temp)
+		}
 	}
 	d.mu.Unlock()
 	if err != nil {

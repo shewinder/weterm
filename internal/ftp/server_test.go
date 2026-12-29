@@ -14,13 +14,13 @@ import (
 	"time"
 )
 
-func fixture(t *testing.T, upload bool) (*Service, Config) {
+func fixture(t *testing.T, upload bool) (*Service, Preferences) {
 	t.Helper()
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := Config{IP: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, Directory: t.TempDir(), Upload: upload}
+	c := Preferences{Config: Config{IP: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, Directory: t.TempDir(), ReadOnly: !upload}}
 	l.Close()
 	s := new(Service)
 	if err := s.Start(c); err != nil {
@@ -97,6 +97,26 @@ func (c control) receive(cmd string) []byte {
 	c.reply(226)
 	return p
 }
+func TestPresetLogin(t *testing.T) {
+	s, prefs := fixture(t, false)
+	s.Stop()
+	prefs.User, prefs.Password = "operator", "fixture-only-password"
+	for range 2 {
+		if err := s.Start(prefs); err != nil {
+			t.Fatal(err)
+		}
+		if s.Snapshot().User != prefs.User || s.Password() != prefs.Password {
+			t.Fatal("service ignored preset login")
+		}
+		login(t, s, false)
+		login(t, s, true).command("QUIT", 221)
+		s.Stop()
+		if s.Snapshot().User != "" || s.Password() != "" {
+			t.Fatal("active credentials retained after stop")
+		}
+	}
+}
+
 func TestReadOnly(t *testing.T) {
 	s, cfg := fixture(t, false)
 	p := filepath.Join(cfg.Directory, "image.bin")
@@ -134,8 +154,12 @@ func TestReadOnly(t *testing.T) {
 		t.Fatal("credential leaked to log")
 	}
 }
-func TestUploadNoOverwrite(t *testing.T) {
+func TestUploadOverwrite(t *testing.T) {
 	s, cfg := fixture(t, true)
+	path := filepath.Join(cfg.Directory, "log.bin")
+	if err := os.WriteFile(path, []byte("old file contents"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	c := login(t, s, true)
 	d := c.passive()
 	c.command("STOR log.bin", 150)
@@ -154,17 +178,30 @@ func TestUploadNoOverwrite(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond * 10)
 	}
-	if visible, _ := s.Files(); len(visible) != 0 {
-		t.Fatal("incomplete upload visible")
+	if visible, _ := s.Files(); len(visible) != 1 || visible[0].Name != "log.bin" {
+		t.Fatal("existing file disappeared during upload", visible)
+	}
+	if old, err := os.ReadFile(path); err != nil || string(old) != "old file contents" {
+		t.Fatal("existing file changed before upload completed", err, string(old))
 	}
 	d.Close()
 	c.reply(226)
-	c.command("STOR log.bin", 5)
-	c.command("APPE log.bin", 5)
-	got, err := os.ReadFile(filepath.Join(cfg.Directory, "log.bin"))
+	got, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(got, data) {
-		t.Fatal(err, len(got))
+		t.Fatal("upload did not replace existing file", err, len(got))
 	}
+	replacement := c.passive()
+	c.command("STOR log.bin", 150)
+	if _, err := io.WriteString(replacement, "replacement"); err != nil {
+		t.Fatal(err)
+	}
+	replacement.Close()
+	c.reply(226)
+	got, err = os.ReadFile(path)
+	if err != nil || string(got) != "replacement" {
+		t.Fatal("second upload did not replace file", err, string(got))
+	}
+	c.command("APPE log.bin", 5)
 	c.command("QUIT", 221)
 }
 func TestActiveDownload(t *testing.T) {
@@ -195,7 +232,7 @@ func TestActiveDownload(t *testing.T) {
 	c.reply(226)
 }
 
-func TestConcurrentUploadsCannotReplaceFile(t *testing.T) {
+func TestConcurrentUploadsLastCompleteWins(t *testing.T) {
 	s, cfg := fixture(t, true)
 	first, second := login(t, s, true), login(t, s, true)
 	a, b := first.passive(), second.passive()
@@ -210,12 +247,12 @@ func TestConcurrentUploadsCannotReplaceFile(t *testing.T) {
 	a.Close()
 	first.reply(226)
 	b.Close()
-	if code, _, err := second.ReadResponse(0); err != nil || code < 400 {
-		t.Fatalf("expected second publish to fail, got %d: %v", code, err)
+	if code, _, err := second.ReadResponse(0); err != nil || code != 226 {
+		t.Fatalf("expected second publish to succeed, got %d: %v", code, err)
 	}
 	data, err := os.ReadFile(filepath.Join(cfg.Directory, "shared.log"))
-	if err != nil || string(data) != "first" || s.Snapshot().Uploads != 1 {
-		t.Fatal("first upload was not preserved", err)
+	if err != nil || (string(data) != "first" && string(data) != "second") || s.Snapshot().Uploads != 2 {
+		t.Fatal("completed upload was not published", err)
 	}
 }
 

@@ -24,19 +24,20 @@ var outputReady = mygo.NewEvent[string]("output-ready")
 var tabsChanged = mygo.NewEvent[bool]("tabs-changed")
 
 type WeTermBridge struct {
-	mcpSettingsDir string // Isolated storage for tests; the desktop uses the current user configuration directory.
-	workspaceDir   string // Optional isolated workspace directory for tests.
-	workspaceMu    sync.Mutex
-	ftp            ftp.Service
-	testWindow     bool
-	smokeDir       string
-	network        networkTabs
-	smoke          bool
-	mcpMu          sync.Mutex
-	mcp            *mcpService
-	mcpListenError string
-	mcpTabsChanged func()
-	done           chan string
+	mcpSettingsDir  string // Isolated storage for tests; the desktop uses the current user configuration directory.
+	workspaceDir    string // Optional isolated workspace directory for tests.
+	workspaceMu     sync.Mutex
+	ftp             ftp.Service
+	ftpStartupError string
+	testWindow      bool
+	smokeDir        string
+	network         networkTabs
+	smoke           bool
+	mcpMu           sync.Mutex
+	mcp             *mcpService
+	mcpListenError  string
+	mcpTabsChanged  func()
+	done            chan string
 }
 
 func (b *WeTermBridge) SaveCredential(id, password string) error { return saveCredential(id, password) }
@@ -98,6 +99,9 @@ func main() {
 	mygo.Bind(b)
 	finished := make(chan string, 1)
 	mygo.App.WhenReady(func() {
+		if err := b.restoreFTP(); err != nil {
+			b.ftpStartupError = "FTP 自动启动失败：" + err.Error()
+		}
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title: "WeTerm", URL: "/", Width: 1220, Height: 800, MinWidth: 780, MinHeight: 560,
 			BackgroundColor: "#101419", Hidden: b.smoke,
