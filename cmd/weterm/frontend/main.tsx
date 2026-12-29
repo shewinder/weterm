@@ -13,7 +13,7 @@ import { Connect } from './Connect'
 import { Sidebar, TabLabel, copyTabMeta, type Side, type TabMeta } from './Sidebar'
 import { AgentPanel, Dialog, Finder, Settings, shortcuts, type Tool } from './Tools'
 import { TerminalPresets } from './TerminalPresets'
-import { addRecent, changeGroup, currentProfile, defaults, endpoint, label, loadLibrary, profile, putProfile, restoreWorkspace, serialize, storageKey, type Library, type Profile, type TerminalPreset } from './profiles'
+import { addRecent, changeGroup, currentProfile, defaults, endpoint, label, loadLibrary, profile, putProfile, rememberedLogin, restoreWorkspace, serialize, storageKey, type Library, type Profile, type TerminalPreset } from './profiles'
 
 const TerminalPane = lazy(() => import('./TerminalPane'))
 const rail = [ ['sessions','会话管理',Monitor], ['favorites','我的收藏',Star], ['history','最近连接',History] ] as const
@@ -169,15 +169,36 @@ function App() {
     } else setCollapsed(side === panel && !collapsed)
     setPanel(side)
   }
-  async function connect(item: Profile, password: string, trustHostKey = false) {
+  async function connect(item: Profile, password: string, trustHostKey = false, remember = false) {
     if (connecting) return
     setConnecting(true); setError('')
     try {
       const {host,port,protocol,enter,backspace,encoding,username,fingerprint,keyPath,keyPassword,terminalType,userPrompts,passwordPrompts} = item
       const id = await bridge.connectManual({host,port,protocol,enter,backspace,encoding,username,fingerprint:trustHostKey ? '' : fingerprint,keyPath,keyPassword,password,terminalType,userPrompts,passwordPrompts,trustHostKey})
-      setMeta(old => ({...old, [id]:{profile:profile(item)}}))
+      // Only the desktop form opts in, after the transport has connected.
+      // Keep the working tab even when the credential store is unavailable.
+      let snapshot = profile(item)
+      let created = false
+      if (remember && password) {
+        try {
+          const account = rememberedLogin(snapshot, latest.current.saved)
+          await bridge.saveCredential(account.id, password)
+          snapshot = account
+          created = !latest.current.saved.some(p => p.id === account.id)
+        } catch {
+          setError('已连接，但密码保存失败。')
+        }
+      }
+      setMeta(old => ({...old, [id]:{profile:snapshot}}))
       await refresh(); select(id)
-      await store(lib => ({...lib, recent:addRecent(lib.recent,item)}))
+      const stored = await store(lib => {
+        const next = created ? putProfile(lib,snapshot) : lib
+        return {...next, recent:addRecent(next.recent,snapshot)}
+      })
+      if (!stored && created) {
+        try { await bridge.deleteCredential(snapshot.id) }
+        catch { setError('已连接，但保存会话和清理密码失败。') }
+      }
     } catch (e) {
       setError(String(e))
       throw e

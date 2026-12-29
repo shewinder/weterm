@@ -127,3 +127,16 @@ func TestWorkspaceRejectsCorruptAndOversizedFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestRememberedDesktopLoginNotIndexedForAgent(t *testing.T) {
+	b := &WeTermBridge{workspaceDir: t.TempDir()}
+	raw := `{"version":2,"saved":[{"id":"auto","desktopOnly":true,"host":"desk.example.test","port":22,"protocol":"ssh","username":"operator","encoding":"UTF-8","enter":"CR"},{"id":"manual","host":"saved.example.test","port":22,"protocol":"ssh","username":"operator","encoding":"UTF-8","enter":"CR"}],"recent":[]}`
+	if err := b.SaveWorkspace(raw); err != nil {
+		t.Fatal(err)
+	}
+	b = &WeTermBridge{workspaceDir: b.workspaceDir}
+	got, err := b.LoadWorkspace()
+	if err != nil || !strings.Contains(got, `"desktopOnly":true`) || len(b.network.sshProfiles) != 1 || b.network.sshProfiles[0].ID != "manual" {
+		t.Fatal("desktop login entered the Agent index or lost its scope", err)
+	}
+}

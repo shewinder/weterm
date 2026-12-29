@@ -20,6 +20,7 @@ const workspaceVersion = 2
 // or keyPassword, even if they arrive in an old WebView document.
 type workspaceProfile struct {
 	AgentSSHProfile
+	DesktopOnly     bool     `json:"desktopOnly,omitempty"` // Implicitly remembered logins are not Agent accounts.
 	Protocol        string   `json:"protocol"`
 	Name            string   `json:"name"`
 	Group           string   `json:"group"`
@@ -120,7 +121,7 @@ func parseWorkspace(data []byte) (workspaceDocument, error) {
 func (b *WeTermBridge) indexWorkspace(doc workspaceDocument) {
 	var profiles []AgentSSHProfile
 	for _, p := range doc.Saved {
-		if p.Protocol == "ssh" && p.Username != "" {
+		if !p.DesktopOnly && p.Protocol == "ssh" && p.Username != "" {
 			profiles = append(profiles, p.AgentSSHProfile)
 		}
 	}

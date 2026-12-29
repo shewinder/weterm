@@ -6,6 +6,7 @@ export type Profile = Omit<Options, 'password'> & TerminalSettings & {
   name: string
   group: string
   favorite: boolean
+  desktopOnly?: boolean
 }
 export type TerminalPreset = TerminalSettings & {
   id: string
@@ -57,6 +58,7 @@ export function profile(raw: Partial<Profile> = {}): Profile {
   const port = Number(raw.port)
   return {
     id: str(raw.id), name: str(raw.name), group: str(raw.group) === '未分组' ? '' : str(raw.group), favorite: raw.favorite === true,
+    desktopOnly: raw.desktopOnly === true || undefined,
     host: str(raw.host), protocol: ssh ? 'ssh' : 'telnet',
     port: Number.isInteger(port) && port > 0 && port <= 65535 ? port : ssh ? 22 : 23,
     ...terminalSettings(ssh ? 'ssh' : 'telnet', raw),
@@ -88,6 +90,15 @@ export const sameLogin = (a: Profile, b: Profile) =>
 export function currentProfile(p: Profile, saved: Profile[]) {
   return p.id && !saved.some(s => s.id === p.id && sameLogin(s,p)) ? {...p, id:''} : p
 }
+// Only reuse a credential slot for the same account. A fresh connection
+// must not silently update an Agent-visible saved login.
+export function rememberedLogin(item: Profile, saved: Profile[]): Profile {
+  const current = currentProfile(item, saved)
+  if (current.id) return profile(current)
+  const previous = saved.find(p => p.desktopOnly && sameLogin(p, item))
+  return profile({...item, id:previous?.id || crypto.randomUUID(), desktopOnly:true})
+}
+
 export const matches = (p: Profile, q: string) =>
   `${p.name} ${endpoint(p)} ${p.group} ${p.protocol}`.toLowerCase().includes(q.trim().toLowerCase())
 

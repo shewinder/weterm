@@ -1,6 +1,6 @@
 import type { Terminal } from '@xterm/xterm'
 import { WeTermBridge as bridge, type Screen } from './adapter'
-import { addRecent, currentProfile, defaults, loadLibrary, parseTarget, profile, restoreWorkspace, serialize } from './profiles'
+import { addRecent, currentProfile, defaults, loadLibrary, parseTarget, profile, rememberedLogin, restoreWorkspace, serialize } from './profiles'
 
 function check(ok: boolean, label: string) {
   if (!ok) throw new Error(label)
@@ -129,6 +129,8 @@ async function workspaceSmoke() {
   await wait('SSH fields', () => document.querySelector<HTMLInputElement>('[name=port]')?.value === '22')
   input('[name=host]', 'edge.example.test')
   input('[name=username]', 'fixture')
+  check(document.querySelector<HTMLInputElement>('.save-password input')?.checked === true, 'SSH should remember passwords by default')
+  click('.save-password input') // Explicitly opt out; do not touch the Windows credential store.
   input('[name=password]', 'smoke-not-a-real-password')
   click('.advanced')
   await wait('profile settings', () => !!document.querySelector('[name=group]'))
@@ -164,6 +166,12 @@ async function workspaceSmoke() {
   const secret = { ...profile({ id:'fixture', host:'test.local', username:'operator' }), password:'never-store-me' }
   const historyEntry = profile({ protocol:'ssh', host:'nas.test', username:'private-user', fingerprint:'private-fingerprint' })
   const ssh = profile({id:'ssh-fixture', protocol:'ssh', host:'edge.example.test', username:'fixture'})
+  const remembered = rememberedLogin({...ssh,id:''},[ssh])
+  check(!!remembered.desktopOnly && remembered.id !== ssh.id && rememberedLogin({...ssh,id:''},[remembered]).id === remembered.id, 'Desktop account separation')
+  for (const patch of [{host:'other.test'}, {username:'other'}, {port:2222}, {protocol:'telnet'}]) {
+    check(rememberedLogin({...remembered,...patch},[remembered]).id !== remembered.id,'Password crossed accounts')
+  }
+  check(loadLibrary(serialize({...loadLibrary(null),saved:[remembered]})).saved[0].desktopOnly === true, 'Desktop scope lost on reload')
   const encoded = serialize({saved:[secret,ssh],recent:addRecent([],historyEntry),prefs:defaults,groups:['Empty'],collapsed:['Empty'],terminalProfiles:[]})
   const restored = loadLibrary(encoded)
   check(restored.groups[0]==='Empty' && restored.collapsed[0]==='Empty', 'Group persistence')
@@ -272,10 +280,11 @@ async function telnetFormSmoke() {
     input('[name=host]', 'telnet.example.test')
     input('[name=username]', 'fixture')
     input('[name=password]', 'test-only')
-    click('.save-password input')
+    check(document.querySelector<HTMLInputElement>('.save-password input')?.checked === true, 'Telnet remember default')
     choose(preset,[...document.querySelector<HTMLSelectElement>(preset)!.options].find(o => o.text === 'Edge')!.value)
-    click('[value=save]')
-    await wait('saved Telnet password', () => vault.size === 1 && !!document.querySelector('.save-password span'))
+    click('[value=connect]')
+    await wait('automatically saved Telnet password', () => connected && vault.size === 1 && !!document.querySelector('.row-main[title*="telnet.example.test"]') && !!document.querySelector('[value=connect]:enabled'))
+    connected = false
     await wait('open preset management', () => !!document.querySelector('.manage-presets:enabled'))
     click('.manage-presets')
     await wait('edit template', () => !!document.querySelector('[aria-label="编辑 Edge"]'))

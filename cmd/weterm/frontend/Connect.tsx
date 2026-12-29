@@ -12,7 +12,7 @@ type Props = {
   terminalProfiles: TerminalPreset[]
   managePresets: () => void
   busy: boolean
-  connect: (item: Profile, password: string, trustHostKey?: boolean) => Promise<void>
+  connect: (item: Profile, password: string, trustHostKey?: boolean, remember?: boolean) => Promise<void>
   save: (item: Profile) => Promise<boolean>
   pick: (item: Profile) => void
   quick: (item: Profile) => void
@@ -31,14 +31,14 @@ export function Connect({ initial, recent, groups, terminalProfiles, managePrese
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
   const [password, setPassword] = useState('')
-  const [savePassword, setSavePassword] = useState(false)
+  const [savePassword, setSavePassword] = useState(true)
   const [hasSavedPassword, setHasSavedPassword] = useState(false)
   // Picking a different entry remounts the form. Saving this form must not
   // start a second credential read while its new password is being written.
   const [credentialID] = useState(initial.id)
   const [loading, setLoading] = useState(!!credentialID)
   const [saving, setSaving] = useState(false)
-  const [hostKeyChange, setHostKeyChange] = useState<{old:string; next:string} | null>(null)
+  const [hostKeyChange, setHostKeyChange] = useState<{old:string; next:string; item:Profile} | null>(null)
   const ssh = draft.protocol === 'ssh'
   const presets = terminalProfiles.filter(p => p.protocol === 'any' || p.protocol === draft.protocol)
   // The selection is local to this form. Replacing a template never updates a draft.
@@ -65,7 +65,7 @@ export function Connect({ initial, recent, groups, terminalProfiles, managePrese
   }, [credentialID])
   function change(patch: Partial<Profile>) {
     if ('protocol' in patch || (hasSavedPassword && ('host' in patch || 'port' in patch || 'username' in patch))) {
-      setPassword(''); setSavePassword(false); setHasSavedPassword(false)
+      setPassword(''); setHasSavedPassword(false)
     }
     setDraft(old => ({ ...old, ...patch })); setSaved(false); setError('')
   }
@@ -99,43 +99,39 @@ export function Connect({ initial, recent, groups, terminalProfiles, managePrese
     const passField = form.elements.namedItem('keyPassword') as HTMLInputElement | null
     const keyPassword = passField?.value ?? ''
     const remember = savePassword && !!password
+    const attempt = {...item, keyPassword}
     setError('')
     setSaving(true)
     try {
-      if (saveOnly || (!item.id && remember)) {
+      if (saveOnly) {
         item.id ||= crypto.randomUUID()
         if (!await save(item)) return
         setDraft(item)
-      }
-      if (item.id) {
         if (remember) await bridge.saveCredential(item.id, password)
-        else if (initial.id) await bridge.deleteCredential(item.id)
+        else if (draft.id) await bridge.deleteCredential(item.id)
         setHasSavedPassword(remember)
-      }
-      if (saveOnly) {
         setSaved(true)
         return
       }
       if (passField) passField.value = ''
-      await connect({...item, keyPassword}, password)
+      await connect(attempt, password, false, remember)
       setPassword('')
     } catch (e) {
       const message = String(e)
       const match = /SSH 主机密钥已变化:\s*address=.*?\s+old=(\S+)\s+new=(\S+)/.exec(message)
       if (match) {
-        setHostKeyChange({old:match[1], next:match[2]})
+        setHostKeyChange({old:match[1], next:match[2], item:attempt})
         setError('')
       } else setError(message)
     } finally { setSaving(false) }
   }
   async function replaceHostKey() {
     if (!hostKeyChange || saving) return
-    const updated = profile({...draft, fingerprint:''})
+    const updated = {...hostKeyChange.item, fingerprint:''}
     setSaving(true); setHostKeyChange(null); setError('')
     try {
-      await connect(updated, password, true)
-      if (updated.id) await save(updated)
-      setDraft(updated)
+      await connect(updated, password, true, savePassword && !!password)
+      if (updated.id) await save(profile(updated))
       setPassword('')
     } catch (e) {
       setError(String(e))
@@ -155,7 +151,7 @@ export function Connect({ initial, recent, groups, terminalProfiles, managePrese
         <p>{draft.id ? label(draft) : '输入设备地址，开启终端会话'}</p>
       </div>
       <form className="connection-form" autoComplete="off" onSubmit={submit}>
-        <fieldset disabled={busy || loading || saving}>
+        <fieldset disabled={busy || loading || saving || !!hostKeyChange}>
           <div className="protocol" role="group" aria-label="连接协议">
             <button type="button" aria-pressed={!ssh} onClick={() => protocol('telnet')}><Terminal/>Telnet</button>
             <button type="button" aria-pressed={ssh} onClick={() => protocol('ssh')}><KeyRound/>SSH</button>
