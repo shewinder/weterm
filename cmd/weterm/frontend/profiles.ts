@@ -13,10 +13,10 @@ export type TerminalPreset = TerminalSettings & {
   name: string
   protocol: 'any' | 'ssh' | 'telnet'
 }
-export type Preferences = { hideCommands: boolean; font: number; debug: boolean; rightClickMenu: boolean }
+export type Preferences = { autoLog: boolean; hideCommands: boolean; font: number; debug: boolean; rightClickMenu: boolean }
 export type Library = { commands: QuickCommand[]; saved: Profile[]; recent: Profile[]; groups: string[]; collapsed: string[]; terminalProfiles: TerminalPreset[]; prefs: Preferences }
 export const storageKey = 'weterm:workspace:v1'
-export const defaults: Preferences = { hideCommands: false, font: 15, debug: false, rightClickMenu: false }
+export const defaults: Preferences = { autoLog:true, hideCommands: false, font: 15, debug: false, rightClickMenu: false }
 
 export const defaultTerminalPreset = (): TerminalPreset => terminalPreset({
   id: 'default', name: '默认', protocol: 'any', encoding: 'UTF-8', enter: 'CRLF',
@@ -129,10 +129,10 @@ export function addRecent(recent: Profile[], source: Profile) {
 }
 
 export function serialize(lib: Library) {
-  const { font, rightClickMenu, hideCommands } = lib.prefs
+  const { font, rightClickMenu, hideCommands, autoLog } = lib.prefs
   return JSON.stringify({ version:2, groups:lib.groups, collapsed:lib.collapsed,
     terminalProfiles: lib.terminalProfiles.map(terminalPreset),
-    saved: lib.saved.map(profile), commands:lib.commands, prefs: { font, rightClickMenu, hideCommands },
+    saved: lib.saved.map(profile), commands:lib.commands, prefs: { font, rightClickMenu, hideCommands, autoLog },
     recent: lib.recent.slice(0, 20).map(p => profile({ ...p, fingerprint: '' })) })
 }
 
@@ -152,7 +152,7 @@ export function loadLibrary(raw: string | null): Library {
         ...stored.filter((p: TerminalPreset) => p.id && p.id !== 'default' && p.name)]
     })(),
     recent: (data.recent ?? []).slice(0, 20).map(profile).map((p: Profile) => profile({ ...p, fingerprint: '' })),
-    prefs: { ...defaults, hideCommands:data.prefs?.hideCommands === true, rightClickMenu: data.prefs?.rightClickMenu === true,
+    prefs: { ...defaults, autoLog:data.prefs?.autoLog !== false, hideCommands:data.prefs?.hideCommands === true, rightClickMenu: data.prefs?.rightClickMenu === true,
       font: Number.isInteger(font) && font >= 11 && font <= 24 ? font : defaults.font },
   }
 }

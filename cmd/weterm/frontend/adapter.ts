@@ -109,6 +109,7 @@ export interface Status {
 
 /** Tab is the desktop view of a connected terminal and its Agent handoff state. */
 export interface Tab {
+  logging: boolean;
   host: string;
   protocol: string;
   port: number;
@@ -171,6 +172,8 @@ export const WeTermBridge = {
   localIP: bind<[string], string>("WeTermBridge.LocalIP", (id: string) => [id]),
   mcpReady: bind<[], boolean>("WeTermBridge.MCPReady", () => []),
   openFTPDirectory: bind<[], void>("WeTermBridge.OpenFTPDirectory", () => []),
+  openSessionLog: bind<[string], void>("WeTermBridge.OpenSessionLog", (id: string) => [id]),
+  openSessionLogDirectory: bind<[], void>("WeTermBridge.OpenSessionLogDirectory", () => []),
   peers: bind<[], string[]>("WeTermBridge.Peers", () => []),
   publish: bind<[string, Screen], number>("WeTermBridge.Publish", (id: string, v: Screen) => [id, v]),
   /** Desktop-only bridge. Terminal input still goes through xterm and Exchange. */
@@ -190,6 +193,7 @@ export const WeTermBridge = {
   runQuick: bind<[string, string, QuickCommand], void>("WeTermBridge.RunQuick", (id: string, token: string, q: QuickCommand) => [id, token, q]),
   saveCredential: bind<[string, string], void>("WeTermBridge.SaveCredential", (id: string, password: string) => [id, password]),
   saveFTPSettings: bind<[Preferences], void>("WeTermBridge.SaveFTPSettings", (c: Preferences) => [c]),
+  saveSessionLog: bind<[string, string, string], void>("WeTermBridge.SaveSessionLog", (id: string, completed: string, screen: string) => [id, completed, screen]),
   /**
    * SaveWorkspace validates the document and replaces it atomically. Credentials
    * are kept separately in DPAPI protected files and never enter this document.

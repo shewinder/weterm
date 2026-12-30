@@ -23,11 +23,13 @@ type networkTabs struct {
 	notify       func(string)
 	loopbackOnly bool
 	shuttingDown bool
+	logDir       string // Snapshot the recording preference when opening each tab.
 }
 type connection struct {
 	id, host, protocol, username string
 	quick                        *quickRun
 	cancelRedial                 context.CancelFunc
+	log                          *sessionLogger
 	port                         int
 	duplicateOptions             []byte
 	agentTab                     *sessionview.Tab
@@ -62,6 +64,7 @@ func (c *connection) close() {
 	}
 	c.revoke()
 	c.t.Close()
+	c.log.close()
 }
 
 func (n *networkTabs) shutdown() {
@@ -161,6 +164,9 @@ func (n *networkTabs) connectTab(ctx context.Context, o live.Options, id string,
 		t.Close()
 		return "", errors.New("desktop or client disconnected")
 	}
+	if n.logDir != "" {
+		c.log = openSessionLog(n.logDir, id, o)
+	}
 	if owner != nil {
 		c.agentTab = &sessionview.Tab{ID: id, Host: o.Host, Protocol: o.Protocol, Port: o.Port,
 			Encoding: o.Encoding, Enter: o.Enter, Backspace: o.Backspace, TerminalType: o.TerminalType}
@@ -226,6 +232,7 @@ func (b *WeTermBridge) ReconnectManual(ctx context.Context, id string) error {
 			}
 			next := &connection{id: id, t: t, host: old.host, protocol: old.protocol, port: old.port, username: old.username,
 				agentTab: old.agentTab, duplicateOptions: old.duplicateOptions}
+			next.log = old.log
 			n.tabs[i] = next
 			go n.run(next, b.mcpTabsChanged)
 			return nil
@@ -250,7 +257,9 @@ func (b *WeTermBridge) desktopTabs() []sessionview.Tab {
 	defer n.mu.Unlock()
 	tabs := make([]sessionview.Tab, 0, len(n.tabs))
 	for _, c := range n.tabs {
-		tabs = append(tabs, c.tab())
+		tab := c.tab()
+		tab.Logging = c.log != nil
+		tabs = append(tabs, tab)
 	}
 	return tabs
 }

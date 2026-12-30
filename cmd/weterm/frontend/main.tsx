@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type MouseEve
 import { createRoot } from 'react-dom/client'
 import type { Terminal } from '@xterm/xterm'
 import {
-  Bot, ChevronRight, CircleAlert, CopyPlus, FolderSync, History, House, Keyboard, LoaderCircle, Monitor,
+  Bot, ChevronRight, CircleAlert, CopyPlus, FileText, FolderSync, History, House, Keyboard, LoaderCircle, Monitor,
   PanelLeft, Plus, Zap, Search, Settings2, Star, TerminalSquare, X,
 } from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
@@ -275,15 +275,16 @@ function App() {
   function openTabMenu(e: MouseEvent, id: string) {
     e.preventDefault()
     select(id)
-    setTabMenu({id, x:Math.max(8,Math.min(e.clientX, window.innerWidth - 210)), y:Math.max(8,Math.min(e.clientY, window.innerHeight - 190))})
+    setTabMenu({id, x:Math.max(8,Math.min(e.clientX, window.innerWidth - 210)), y:Math.max(8,Math.min(e.clientY, window.innerHeight - 225))})
   }
-  function runTabMenu(action: 'duplicate' | 'others' | 'right') {
+  function runTabMenu(action: 'duplicate' | 'log' | 'others' | 'right') {
     if (!tabMenu) return
     const index = ids.indexOf(tabMenu.id)
     const id = tabMenu.id
     setTabMenu(null)
     if (index < 0) return
     if (action === 'duplicate') { void duplicateTab(); return }
+    if (action === 'log') { void bridge.openSessionLog(id).catch(e => setError(String(e))); return }
     void closeTabs(action === 'others' ? ids.filter(tabID => tabID !== id) : ids.slice(index + 1))
   }
   useEffect(() => {
@@ -381,6 +382,7 @@ function App() {
       </div>
       {tabMenu && <div className="tab-context-menu" role="menu" aria-label="标签操作" style={{left:tabMenu.x,top:tabMenu.y}} onContextMenu={e => e.preventDefault()}>
         <button role="menuitem" disabled={busy || connecting || duplicating} onClick={() => runTabMenu('duplicate')}><CopyPlus/>复制标签</button>
+        <button role="menuitem" className="open-log" disabled={!tabs.find(t => t.id === tabMenu.id)?.logging} onClick={() => runTabMenu('log')}><FileText/>打开会话日志</button>
         <hr/>
         <button role="menuitem" disabled={busy || ids.length < 2} onClick={() => runTabMenu('others')}>关闭其他标签</button>
         <button role="menuitem" disabled={busy || ids.indexOf(tabMenu.id) === ids.length - 1} onClick={() => runTabMenu('right')}>关闭右侧标签</button>
@@ -407,7 +409,7 @@ function App() {
           groups={library.groups} terminalProfiles={terminalProfiles} managePresets={() => setTool('presets')}
           pick={pick} quick={quick} connect={connect} save={saveForm}/>}
         <Suspense fallback={<small>正在加载终端…</small>}>
-          {tabs.map(({id, managed, paused, offered}) => <TerminalPane running={quickTarget === id} paused={paused} offered={offered} key={id} id={id} active={id === active} managed={managed}
+          {tabs.map(({id, managed, paused, offered, logging}) => <TerminalPane logging={logging} running={quickTarget === id} paused={paused} offered={offered} key={id} id={id} active={id === active} managed={managed}
             terminals={terminals} markUnread={markUnread} debug={prefs.debug} font={prefs.font} rightClickMenu={prefs.rightClickMenu} markOffline={markOffline} offline={meta[id]?.offline}/>)}
         </Suspense>
       </div>

@@ -1,4 +1,5 @@
-﻿import type { Terminal } from '@xterm/xterm'
+import { Terminal } from '@xterm/xterm'
+import { startTranscript } from './transcript'
 import { WeTermBridge as bridge, type Screen } from './adapter'
 import { addRecent, currentProfile, defaults, loadLibrary, parseTarget, profile, rememberedLogin, restoreWorkspace, serialize } from './profiles'
 
@@ -48,6 +49,15 @@ async function presetSmoke() {
   const edit = '.preset-editor '
   click('[aria-label="设置"]')
   await wait('settings', () => exists('.settings button'))
+  const auto = document.querySelector<HTMLInputElement>('[aria-label="自动记录会话"]')!
+  check(auto.checked && loadLibrary(null).prefs.autoLog,'Logging default off')
+  auto.click()
+  await wait('disable logging', () => !auto.checked)
+  const lib = loadLibrary(null)
+  lib.prefs.autoLog = false
+  check(!loadLibrary(serialize(lib)).prefs.autoLog,'Logging preference lost')
+  auto.click()
+  await wait('restore logging', () => auto.checked)
   click('.settings button')
   await wait('terminal presets', () => exists('.preset-list > button'))
   click('.preset-list > button')
@@ -500,7 +510,34 @@ async function reconnectSmoke(id:string, terminals:Map<string,Terminal>) {
   }
 }
 
+async function transcriptSmoke() {
+  const term = new Terminal({allowProposedApi:true, cols:18, rows:5, scrollback:3000})
+  const transcript = startTranscript(term)
+  let history = ''
+  async function write(text:string) {
+    await new Promise<void>(done => term.write(text,done))
+    const frame = transcript.take()
+    history += frame.completed
+    return history + frame.screen
+  }
+  try {
+    check(await write('\x1b[32m交换机>\x1b[0m sho') === '交换机> sho','Transcript color/prompt')
+    const first = '交换机> show\r\n' + '12345678901234567 visible long line\r\n'
+    check(await write('w\r\n12345678901234567 visible long line\r\n') === first,'Transcript wrapped lines')
+    check(await write('progress 50%\r\x1b[2Kdone') === first+'done','Transcript overwrite')
+    const many = 'same\r\n'.repeat(3400)
+    const expected = first+'done\r\n'+many+'end'
+    check(await write('\r\n'+many+'end') === expected,'Lost repeated lines beyond scrollback')
+    check(await write('\x1b[2J\x1b[Hnext') === expected+'\r\nnext','Clear erased previous output')
+    const final = expected+'\r\nnext\r\n'
+    check(await write('\r\n\x1b[?1049h\x1b[Hfull screen\x1b[?1049lreturn') === final+'full screen\r\nreturn', 'Alternate screen lost transcript')
+    const end = transcript.take(true)
+    check(history+end.completed===final+'full screen\r\nreturn\r\n' && !end.screen, 'Transcript not finalized')
+  } finally { transcript.dispose(); term.dispose() }
+}
+
 export async function runSmoke(terminals: Map<string, Terminal>) {
+  await transcriptSmoke()
   await workspaceSmoke()
   await hostKeyUpdateSmoke()
   const tab = (id: string) => `[data-tab="${id}"]`
@@ -520,14 +557,24 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
     await screen(id, 'first screen', v => active(id) && focused(id) && v.screen.includes('Loopback terminal'))
     return id
   }
+  // Isolate the shell and filesystem; exercise the actual tab menu and renderer.
+  const {tabs,openSessionLog,saveSessionLog} = bridge
+  let logOpened = '', rendered = ''
+  Object.assign(bridge, {
+    tabs: async () => (await tabs()).map(tab => ({...tab,logging:true})),
+    openSessionLog: async (id:string) => { logOpened=id },
+    saveSessionLog: async (_id:string,completed:string,screen:string) => { rendered=completed+screen },
+  })
   const a = await openTerminal()
   const first = terminals.get(a)!
   document.querySelector(tab(a))!.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true}))
   await wait('tab menu', () => !!document.querySelector('.tab-context-menu'))
   const items = [...document.querySelectorAll('.tab-context-menu [role=menuitem]')]
-  check(items.map(item => item.textContent).join('|') === '复制标签|关闭其他标签|关闭右侧标签', 'Unexpected tab menu actions')
-  window.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}))
-  await wait('dismiss tab menu', () => !document.querySelector('.tab-context-menu'))
+  check(items.map(item => item.textContent).join('|') === '复制标签|打开会话日志|关闭其他标签|关闭右侧标签', 'Unexpected tab menu actions')
+  click('.tab-context-menu .open-log')
+  await wait('open the tab text directly', () => logOpened===a && !document.querySelector('.tab-context-menu,dialog[open]'))
+  check(rendered.includes('Loopback terminal'), 'Tab did not save rendered output')
+  Object.assign(bridge,{openSessionLog})
   const originalName = document.querySelector(tab(a))!.textContent
   async function duplicate(byShortcut: boolean) {
     const existing = new Set(terminals.keys())
@@ -566,6 +613,8 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   await screen(a, 'Chinese echo', v => v.screen.includes('中文'))
   const b = await duplicate(true)
   await reconnectSmoke(b,terminals)
+  check(rendered.includes('resumed-button') && !rendered.includes('old-stream-button'), 'Reconnect logged the scrollback twice')
+  Object.assign(bridge,{saveSessionLog})
   terminals.get(b)!.input('isolated\r')
   await screen(b, 'independent input', v => v.screen.includes('isolated'))
   click('.quick-item:last-child')
@@ -657,6 +706,7 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   await wait('profile deleted without closing terminal', () => !document.querySelector('.entry') && active(a))
   click(close(a))
   await wait('close last tab', () => terminals.size === 0 && !!document.querySelector('.connection-form'))
+  Object.assign(bridge,{tabs})
   check((await bridge.tabs()).length === 0, 'Go sessions leaked')
 
   const action = (name: string) => `[data-action="${name}"]`

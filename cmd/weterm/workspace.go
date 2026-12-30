@@ -50,9 +50,10 @@ type workspaceDocument struct {
 	Groups           []string           `json:"groups"`
 	Collapsed        []string           `json:"collapsed"`
 	Prefs            struct {
-		HideCommands   bool `json:"hideCommands,omitempty"`
-		Font           int  `json:"font"`
-		RightClickMenu bool `json:"rightClickMenu"`
+		AutoLog        *bool `json:"autoLog,omitempty"`
+		HideCommands   bool  `json:"hideCommands,omitempty"`
+		Font           int   `json:"font"`
+		RightClickMenu bool  `json:"rightClickMenu"`
 	} `json:"prefs"`
 }
 
@@ -138,6 +139,13 @@ func (b *WeTermBridge) indexWorkspace(doc workspaceDocument) {
 		}
 	}
 	b.setAgentSSHProfiles(profiles)
+	var dir string
+	if doc.Prefs.AutoLog == nil || *doc.Prefs.AutoLog {
+		dir, _ = b.sessionLogDir()
+	}
+	b.network.mu.Lock()
+	b.network.logDir = dir
+	b.network.mu.Unlock()
 }
 
 func (b *WeTermBridge) workspacePath() (string, error) {
@@ -165,6 +173,7 @@ func (b *WeTermBridge) LoadWorkspace() (string, error) {
 	}
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
+		b.indexWorkspace(workspaceDocument{})
 		return "", nil
 	}
 	if err != nil {

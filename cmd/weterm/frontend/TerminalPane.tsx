@@ -5,12 +5,14 @@ import { SearchAddon } from '@xterm/addon-search'
 import { ArrowDown, ArrowUp, Search, X } from 'lucide-react'
 import type { TabMeta } from './Sidebar'
 import { captureScreen } from './screen'
+import { startTranscript } from './transcript'
 import { TerminalSurface } from './TerminalSurface'
 import { events, WeTermBridge as bridge } from './adapter'
 
 type Props = {
   id: string
   active: boolean
+  logging: boolean
   running: boolean
   paused: boolean
   offered: boolean
@@ -25,7 +27,7 @@ type Props = {
 }
 
 // Keep the xterm instance, output cursor and pending input alive when hidden.
-export default function TerminalPane({ id, active, running, managed, offered, paused, terminals, markUnread, markOffline, offline, font, debug, rightClickMenu }: Props) {
+export default function TerminalPane({ id, active, logging, running, managed, offered, paused, terminals, markUnread, markOffline, offline, font, debug, rightClickMenu }: Props) {
   const redial = useRef<() => void>(() => {})
   const reconnectKey = useRef(false)
   const [warning, setWarning] = useState('')
@@ -64,6 +66,19 @@ export default function TerminalPane({ id, active, running, managed, offered, pa
     terminals.set(id, term)
     let disposed = false, disconnected = false, busy = false, pending = '', since = 0
     let dirty = false, layoutChanged = true
+    let transcript = logging ? startTranscript(term) : undefined
+    async function saveTranscript(finish=false) {
+      if (!transcript) return
+      try {
+        const {completed,screen} = transcript.take(finish)
+        if (finish) { transcript.dispose(); transcript = undefined }
+        await bridge.saveSessionLog(id,completed,screen)
+      } catch (e) {
+        // A full disk or locked file must not disconnect the live session.
+        transcript?.dispose(); transcript = undefined
+        if (!disposed) setWarning(`日志写入失败：${String(e)}`)
+      }
+    }
     const log = (msg: string) => showDebug.current && setLogLines(prev => [new Date().toLocaleTimeString() + '   ' + msg, ...prev].slice(0, 40))
 
     function disconnect() {
@@ -85,9 +100,17 @@ export default function TerminalPane({ id, active, running, managed, offered, pa
         const frame = await bridge.exchange(id, input, since)
         if (disposed) return
         if (frame.offline) term.options.disableStdin = true
-        if (frame.truncated) { term.reset(); log('History truncated') }
+        if (frame.truncated) {
+          await saveTranscript(true)
+          if (disposed) return
+          term.reset()
+          if (logging) transcript = startTranscript(term)
+          log('History truncated')
+        }
         if (frame.new_output) {
           await new Promise<void>(done => term.write(frame.new_output, done))
+          if (disposed) return
+          if (transcript) await saveTranscript()
           if (disposed) return
           if (!since) log(`${id} · Session ready`)
           else if (el.closest('[inert]')) markUnread(id)
@@ -145,11 +168,15 @@ export default function TerminalPane({ id, active, running, managed, offered, pa
       try {
         await bridge.reconnectManual(id)
         if (disposed) return
+        // Keep the old text, not the artificial blank lines used to reset xterm.
+        await saveTranscript(true)
+        if (disposed) return
         // Leave alternate screen and push the old viewport into scrollback.
         // A later handoff must only publish the new connection's screen.
         const reset = `\x18\x1b[?1049l\x1b[!p\x1b[?1000l\x1b[?1006l\x1b[${term.rows};1H` + '\n'.repeat(term.rows) + '\x1b[H'
         await new Promise<void>(done => term.write(reset,done))
         if (disposed) return
+        if (logging) transcript = startTranscript(term)
         term.scrollToBottom()
         since = 0
         layoutChanged = true
@@ -177,9 +204,10 @@ export default function TerminalPane({ id, active, running, managed, offered, pa
       off()
       sub.dispose()
       resize.disconnect()
+      transcript?.dispose()
       term.dispose()
     }
-  }, [id, markUnread, terminals, markOffline])
+  }, [id, logging, markUnread, terminals, markOffline])
 
   useLayoutEffect(() => {
     if (offline === 'reconnecting') redial.current()

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react'
-import { ChevronDown, FolderClosed, FolderPlus, History, Monitor, MoreHorizontal, Pencil, Plus, Search, Star, Terminal, Trash2, X } from 'lucide-react'
+import { ChevronDown, FolderClosed, FolderOpen, FolderPlus, History, Monitor, MoreHorizontal, Pencil, Plus, Search, Star, Terminal, Trash2, X } from 'lucide-react'
 import { endpoint, label, matches, profile, type Library, type Profile } from './profiles'
 import { WeTermBridge as bridge, type Tab } from './adapter'
 import { Dialog } from './Tools'
@@ -185,6 +185,8 @@ export function Sidebar({ side, tabs, active, meta, unread, library, select, pic
   }
   return <aside className="side-panel">
     <h2>{titles[side]}<div>
+      {side==='history' && <button title="打开日志目录" aria-label="打开日志目录"
+        onClick={() => void bridge.openSessionLogDirectory().catch(e => report(String(e)))}><FolderOpen/></button>}
       {side==='sessions' && <button onClick={() => startEdit({kind:'create',group:''})} title="新建分组" aria-label="新建分组"><FolderPlus/></button>}
       <button onClick={() => pick()} title="新建连接 (Ctrl+Shift+N)" aria-label="新建连接"><Plus/></button>
     </div></h2>

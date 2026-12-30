@@ -2,6 +2,7 @@ package sessionview
 
 // Tab is the desktop view of a connected terminal and its Agent handoff state.
 type Tab struct {
+	Logging      bool   `json:"logging"`
 	Host         string `json:"host"`
 	Protocol     string `json:"protocol"`
 	Port         int    `json:"port"`

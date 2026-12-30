@@ -136,6 +136,12 @@ func main() {
 		b.mcpTabsChanged = func() { _ = tabsChanged.Emit(win, true) }
 		b.network.notify = func(id string) { _ = outputReady.Emit(win, id) }
 		b.network.loopbackOnly = b.smoke
+		// Apply saved preferences before an Agent can open the first tab.
+		if !b.smoke {
+			if _, err := b.LoadWorkspace(); err != nil {
+				log.Printf("Workspace: %v", err)
+			}
+		}
 		if err := b.restoreMCP(); err != nil {
 			log.Printf("MCP HTTP unavailable: %v", err)
 		}

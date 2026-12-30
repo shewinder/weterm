@@ -30,6 +30,7 @@ export function Dialog({ title, close, children }: {title: string; close: () => 
 }
 
 export function Settings({ prefs, update, manage }: {prefs: Preferences; update: (p: Preferences) => void; manage: () => void}) {
+  const [logError, setLogError] = useState('')
   return <div className="settings">
     <button className="secondary" onClick={manage}>管理终端方案</button>
     <label>终端右键<select value={prefs.rightClickMenu ? 'menu' : 'quick'} onChange={e => update({...prefs,rightClickMenu:e.target.value === 'menu'})}>
@@ -38,6 +39,9 @@ export function Settings({ prefs, update, manage }: {prefs: Preferences; update:
     <label>终端字号<select aria-label="终端字号" value={prefs.font} onChange={e => update({...prefs,font:Number(e.target.value)})}>
       {Array.from({length:14},(_,i) => <option key={i} value={i+11}>{i+11} px</option>)}
     </select></label>
+    <label>自动记录会话<input aria-label="自动记录会话" type="checkbox" checked={prefs.autoLog} onChange={e => update({...prefs,autoLog:e.target.checked})}/></label>
+    <button className="secondary" onClick={() => { setLogError(''); void agentBridge.openSessionLogDirectory().catch(e => setLogError(String(e))) }}>打开日志目录</button>
+    {logError && <div role="alert">{logError}</div>}
     <label>开发模式 · 显示 IPC 调试信息<input type="checkbox" checked={prefs.debug} onChange={e => update({...prefs,debug:e.target.checked})}/></label>
   </div>
 }
