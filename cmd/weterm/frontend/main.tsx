@@ -116,8 +116,8 @@ function App() {
   const markUnread = useCallback((id: string) => {
     setUnread(old => old.has(id) ? old : new Set(old).add(id))
   }, [])
-  const markOffline = useCallback((id: string) => {
-    setMeta(old => ({...old, [id]: {...old[id], offline:true}}))
+  const markOffline = useCallback((id: string, offline: TabMeta['offline']) => {
+    setMeta(old => ({...old, [id]: {...old[id], offline}}))
   }, [])
 
   // Apply each edit to the last successful write, not a stale render snapshot.
@@ -408,7 +408,7 @@ function App() {
           pick={pick} quick={quick} connect={connect} save={saveForm}/>}
         <Suspense fallback={<small>正在加载终端…</small>}>
           {tabs.map(({id, managed, paused, offered}) => <TerminalPane running={quickTarget === id} paused={paused} offered={offered} key={id} id={id} active={id === active} managed={managed}
-            terminals={terminals} markUnread={markUnread} debug={prefs.debug} font={prefs.font} rightClickMenu={prefs.rightClickMenu} markOffline={markOffline}/>)}
+            terminals={terminals} markUnread={markUnread} debug={prefs.debug} font={prefs.font} rightClickMenu={prefs.rightClickMenu} markOffline={markOffline} offline={meta[id]?.offline}/>)}
         </Suspense>
       </div>
       <QuickBar active={active} hidden={prefs.hideCommands} commands={library.commands}
@@ -419,10 +419,10 @@ function App() {
     <FtpPanel active={active} visible={ftpOpen} onRunning={setFtpRunning} hide={() => { setFtpOpen(false); terminals.get(active)?.focus() }}/>
     <footer>
       <i className={`led ${!ready || meta[active]?.offline ? 'offline' : ''}`}/>
-      <span>{!ready ? '启动中' : !active ? '就绪' : meta[active]?.offline ? '已断开' : '已连接'}</span>
+      <span>{!ready ? '启动中' : !active ? '就绪' : meta[active]?.offline === 'reconnecting' ? '正在重连…' : meta[active]?.offline ? '已断开' : '已连接'}</span>
       <span className="divider"/><Monitor/>{ids.length} 个会话
-      {selectedProfile && <><span className="divider"/><span className="endpoint">{selectedProfile.protocol.toUpperCase()} · {endpoint(selectedProfile)}</span>
-        {meta[active]?.offline && <button onClick={() => pick(selectedProfile)}>重新连接</button>}</>}
+      {selectedProfile && <><span className="divider"/><span className="endpoint">{selectedProfile.protocol.toUpperCase()} · {endpoint(selectedProfile)}</span></>}
+      {meta[active]?.offline === 'disconnected' && <button className="reconnect" onClick={() => markOffline(active,'reconnecting')}>重新连接</button>}
       <div className="spacer"/>
       {selectedProfile && <span>{selectedProfile.encoding}　{selectedProfile.enter}</span>}
       {active && <button disabled={!!quickTarget} aria-pressed={!prefs.hideCommands} title={prefs.hideCommands ? '显示快捷命令栏' : '隐藏快捷命令栏'}

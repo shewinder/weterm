@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import { ArrowDown, ArrowUp, Search, X } from 'lucide-react'
+import type { TabMeta } from './Sidebar'
 import { captureScreen } from './screen'
 import { TerminalSurface } from './TerminalSurface'
 import { events, WeTermBridge as bridge } from './adapter'
@@ -18,13 +19,15 @@ type Props = {
   font: number
   debug: boolean
   rightClickMenu: boolean
-  markOffline: (id: string) => void
+  offline: TabMeta['offline']
+  markOffline: (id: string, state: TabMeta['offline']) => void
   markUnread: (id: string) => void
 }
 
 // Keep the xterm instance, output cursor and pending input alive when hidden.
-export default function TerminalPane({ id, active, running, managed, offered, paused, terminals, markUnread, markOffline, font, debug, rightClickMenu }: Props) {
-  const [offline,setOffline] = useState(false)
+export default function TerminalPane({ id, active, running, managed, offered, paused, terminals, markUnread, markOffline, offline, font, debug, rightClickMenu }: Props) {
+  const redial = useRef<() => void>(() => {})
+  const reconnectKey = useRef(false)
   const [warning, setWarning] = useState('')
   const resizeGrid = useRef<() => void>(() => {})
   const search = useRef<SearchAddon | null>(null)
@@ -59,13 +62,21 @@ export default function TerminalPane({ id, active, running, managed, offered, pa
     term.open(el)
     fit.fit()
     terminals.set(id, term)
-    let disposed = false, failed = false, busy = false, pending = '', since = 0
+    let disposed = false, disconnected = false, busy = false, pending = '', since = 0
     let dirty = false, layoutChanged = true
     const log = (msg: string) => showDebug.current && setLogLines(prev => [new Date().toLocaleTimeString() + '   ' + msg, ...prev].slice(0, 40))
 
+    function disconnect() {
+      disconnected = true
+      pending = ''
+      term.options.disableStdin = true
+      setStatus('已断开')
+      markOffline(id,'disconnected')
+    }
+
     // One exchange and one screen acknowledgement in flight per session.
     async function flush() {
-      if (disposed || busy || failed) return
+      if (disposed || busy || disconnected) return
       dirty = false
       busy = true
       const input = pending
@@ -73,7 +84,7 @@ export default function TerminalPane({ id, active, running, managed, offered, pa
       try {
         const frame = await bridge.exchange(id, input, since)
         if (disposed) return
-        if (frame.offline) { markOffline(id); setOffline(true);setStatus('已断开');term.options.disableStdin=true }
+        if (frame.offline) term.options.disableStdin = true
         if (frame.truncated) { term.reset(); log('History truncated') }
         if (frame.new_output) {
           await new Promise<void>(done => term.write(frame.new_output, done))
@@ -94,6 +105,8 @@ export default function TerminalPane({ id, active, running, managed, offered, pa
           setRev(ack)
           setGrid(`${term.cols} × ${term.rows}`)
         }
+        // Drain the last write and snapshot before allowing a new stream.
+        if (frame.offline) disconnect()
       } catch (e) {
         if (!disposed) {
           // The desktop and MCP may cross during a handoff. Drop rejected
@@ -107,15 +120,13 @@ export default function TerminalPane({ id, active, running, managed, offered, pa
             pending = ''; dirty = true; log('控制权已切换，未发送输入'); return
           }
           setWarning(String(e))
-          setOffline(true); markOffline(id)
-          failed = true
-          setStatus('IPC error')
+          disconnect()
           log(String(e))
           void bridge.report(`${id}: ${e}`)
         }
       } finally {
         busy = false
-        if ((dirty || pending) && !failed && !disposed) void flush()
+        if (dirty || pending) void flush()
       }
     }
     function request() { dirty = true; void flush() }
@@ -127,8 +138,32 @@ export default function TerminalPane({ id, active, running, managed, offered, pa
     }
     const resize = new ResizeObserver(resizeGrid.current)
     resize.observe(el)
+    redial.current = async () => {
+      if (!disconnected || disposed) return
+      setWarning('')
+      setStatus('正在重连…')
+      try {
+        await bridge.reconnectManual(id)
+        if (disposed) return
+        // Leave alternate screen and push the old viewport into scrollback.
+        // A later handoff must only publish the new connection's screen.
+        const reset = `\x18\x1b[?1049l\x1b[!p\x1b[?1000l\x1b[?1006l\x1b[${term.rows};1H` + '\n'.repeat(term.rows) + '\x1b[H'
+        await new Promise<void>(done => term.write(reset,done))
+        if (disposed) return
+        term.scrollToBottom()
+        since = 0
+        layoutChanged = true
+        disconnected = false
+        markOffline(id,undefined)
+        request()
+      } catch (e) {
+        if (disposed) return
+        setWarning(`重连失败：${String(e)}`)
+        disconnect()
+      }
+    }
     const sub = term.onData(text => {
-      if (disposed || failed || term.options.disableStdin || el.closest('[inert]')) return
+      if (disposed || disconnected || term.options.disableStdin || el.closest('[inert]')) return
       pending += text
       request()
     })
@@ -147,6 +182,10 @@ export default function TerminalPane({ id, active, running, managed, offered, pa
   }, [id, markUnread, terminals, markOffline])
 
   useLayoutEffect(() => {
+    if (offline === 'reconnecting') redial.current()
+  }, [offline])
+
+  useLayoutEffect(() => {
     const term = terminals.get(id)
     if (term && term.options.fontSize !== font) {
       term.options.fontSize = font
@@ -157,7 +196,7 @@ export default function TerminalPane({ id, active, running, managed, offered, pa
   useLayoutEffect(() => {
     const term = terminals.get(id)
     if (!term) return
-    term.options.disableStdin = running || managed || offered || offline
+    term.options.disableStdin = running || managed || offered || !!offline
     if (active && !document.querySelector('dialog[open]')) {
       if (finding) findField.current?.select()
       else term.focus()
@@ -197,9 +236,17 @@ export default function TerminalPane({ id, active, running, managed, offered, pa
   }
 
   return <div className="pane" data-pane={id} inert={!active}>
-    <TerminalSurface terminal={() => terminals.get(id)} active={active} locked={running || managed || offered || paused || offline}
+    <TerminalSurface terminal={() => terminals.get(id)} active={active} locked={running || managed || offered || paused || !!offline}
       rightClickMenu={rightClickMenu} warn={setWarning}>
-      <div className="terminal" ref={panel}/>
+      <div className="terminal" ref={panel} onKeyDownCapture={e => {
+        if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.altKey || e.ctrlKey || e.shiftKey || e.metaKey) return
+        if (!e.repeat) reconnectKey.current = !!offline
+        if (!offline && !reconnectKey.current) return
+        e.preventDefault(); e.stopPropagation()
+        if (active && !e.repeat && offline === 'disconnected' && !running && !managed && !offered && !paused) {
+          markOffline(id,'reconnecting')
+        }
+      }}/>
     </TerminalSurface>
     {finding && <div className="term-search" role="search">
       <Search/>
@@ -216,7 +263,7 @@ export default function TerminalPane({ id, active, running, managed, offered, pa
       <button title="关闭查找 (Esc)" onClick={closeFind}><X/></button>
     </div>}
     {warning && <div role="alert">{warning}<button onClick={() => setWarning('')}>关闭</button></div>}
-    <nav><small>{offline ? '已断开' : running ? '快捷命令中' : paused ? '已暂停' : offered ? '等待接管' : managed ? '完全托管' : '人工操作'}</small>
+    <nav><small>{offline === 'reconnecting' ? '正在重连…' : offline ? '已断开 · 按回车重连' : running ? '快捷命令中' : paused ? '已暂停' : offered ? '等待接管' : managed ? '完全托管' : '人工操作'}</small>
       <span>{grid}</span>
       <button className="find-output" title="查找终端输出 (Ctrl+Shift+F)" onClick={() => { setFinding(true); findField.current?.select() }}><Search/>查找</button>
     </nav>

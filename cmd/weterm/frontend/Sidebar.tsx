@@ -5,7 +5,7 @@ import { WeTermBridge as bridge, type Tab } from './adapter'
 import { Dialog } from './Tools'
 
 export type Side = 'sessions' | 'favorites' | 'history'
-export type TabMeta = { profile?: Profile; offline?: boolean; copy?: {base:string; number:number} }
+export type TabMeta = { profile?: Profile; offline?: 'disconnected' | 'reconnecting'; copy?: {base:string; number:number} }
 const tabBase = (id: string, meta?: TabMeta) => meta?.copy?.base ?? (meta?.profile ? label(meta.profile) : id)
 const tabName = (id: string, meta?: TabMeta) => meta?.copy ? `${meta.copy.base} (${meta.copy.number})` : tabBase(id,meta)
 

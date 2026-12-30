@@ -175,6 +175,11 @@ export const WeTermBridge = {
   publish: bind<[string, Screen], number>("WeTermBridge.Publish", (id: string, v: Screen) => [id, v]),
   /** Desktop-only bridge. Terminal input still goes through xterm and Exchange. */
   readClipboardText: bind<[], string>("WeTermBridge.ReadClipboardText", () => []),
+  /**
+   * ReconnectManual replaces only a disconnected tab. A fresh connection object
+   * keeps old readers, grants and screen revisions separate from the new stream.
+   */
+  reconnectManual: bind<[string], void>("WeTermBridge.ReconnectManual", (id: string) => [id]),
   report: bind<[string], void>("WeTermBridge.Report", (result: string) => [result]),
   resetAgentToken: bind<[], void>("WeTermBridge.ResetAgentToken", () => []),
   resizeManual: bind<[string, number, number], void>("WeTermBridge.ResizeManual", (id: string, cols: number, rows: number) => [id, cols, rows]),
@@ -201,6 +206,8 @@ export const WeTermBridge = {
    * the desktop. The target and the only accepted input are fixed here.
    */
   smokeDevice: bind<[string], void>("WeTermBridge.SmokeDevice", (mode: string) => [mode]),
+  /** SmokeDisconnect closes only the transport, leaving its tab available for redial. */
+  smokeDisconnect: bind<[string], void>("WeTermBridge.SmokeDisconnect", (id: string) => [id]),
   smokeMode: bind<[], boolean>("WeTermBridge.SmokeMode", () => []),
   /** Capture only the isolated test window, never a user's workspace. */
   smokePreview: bind<[string], void>("WeTermBridge.SmokePreview", (page: string) => [page]),

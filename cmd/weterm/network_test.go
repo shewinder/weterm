@@ -11,6 +11,81 @@ import (
 	"weterm.local/weterm/internal/live"
 )
 
+func TestReconnectManualKeepsTab(t *testing.T) {
+	for _, protocol := range []string{"telnet", "ssh"} {
+		t.Run(protocol, func(t *testing.T) {
+			opts, rx, drop := deviceFixture(t, protocol)
+			opts.TrustHostKey = protocol == "ssh"
+			b := &WeTermBridge{}
+			b.network.notify = func(string) {}
+			t.Cleanup(b.network.shutdown)
+			id, err := b.ConnectManual(t.Context(), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if b.ReconnectManual(t.Context(), id) == nil {
+				t.Fatal("replaced a connected terminal")
+			}
+			if err := b.Control(id, "offer", ""); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case drop <- struct{}{}:
+			case <-time.After(3 * time.Second):
+				t.Fatal("fixture did not connect")
+			}
+			until := time.Now().Add(3 * time.Second)
+			for {
+				d, err := b.Exchange(id, "", 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if d.Offline && !b.Tabs()[0].Offered {
+					break
+				}
+				if time.Now().After(until) {
+					t.Fatal("disconnect not observed")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			cancelled, cancel := context.WithCancel(t.Context())
+			cancel()
+			if b.ReconnectManual(cancelled, id) == nil {
+				t.Fatal("cancelled reconnect succeeded")
+			}
+			if err := b.ReconnectManual(t.Context(), id); err != nil {
+				t.Fatal(err)
+			}
+			if tabs := b.Tabs(); len(tabs) != 1 || tabs[0].ID != id || tabs[0].Offered || tabs[0].Managed {
+				t.Fatalf("changed identity or inherited grant: %+v", tabs)
+			}
+			b.network.mu.Lock()
+			encrypted := b.network.find(id).duplicateOptions
+			b.network.mu.Unlock()
+			if redial, err := restoreTabDial(encrypted); err != nil || redial.TrustHostKey {
+				t.Fatal("unexpected key approval on redial", err)
+			}
+			if _, err := b.Exchange(id, "after\r", 0); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case got := <-rx:
+				if got != "after\r\n" {
+					t.Fatalf("unexpected input: %q", got)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("reconnected input not received")
+			}
+			if err := b.CloseSession(id); err != nil {
+				t.Fatal(err)
+			}
+			if b.ReconnectManual(t.Context(), id) == nil {
+				t.Fatal("reopened a closed tab")
+			}
+		})
+	}
+}
+
 func TestDuplicateTemporarySSH(t *testing.T) {
 	opts, received, stop := deviceFixture(t, "ssh")
 	defer close(stop)

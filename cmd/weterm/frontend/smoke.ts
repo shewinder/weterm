@@ -468,6 +468,38 @@ async function quickSmoke(id:string, term:Terminal) {
   term.focus()
 }
 
+// Disconnect a duplicate: the first connection keeps the fixture listener open.
+async function reconnectSmoke(id:string, terminals:Map<string,Terminal>) {
+  const term = terminals.get(id)!
+  const order = async () => (await bridge.tabs()).map(t => t.id).join('|')
+  const before = await order()
+  const label = () => document.querySelector(`[data-tab="${id}"]`)?.textContent
+  const original = label()
+  const enter = (repeat=false) => term.textarea!.dispatchEvent(new KeyboardEvent('keydown', {
+    key:'Enter',code:'Enter',repeat,bubbles:true,cancelable:true,
+  }))
+  for (const action of ['enter','button']) {
+    const marker = 'old-stream-'+action
+    term.input(marker+'\r')
+    await wait('old stream visible', async () => (await bridge.smokeScreen(id)).screen.includes(marker))
+    await bridge.smokeDisconnect(id)
+    await wait('device disconnected', () => !!document.querySelector('footer .reconnect') && !!term.options.disableStdin)
+    check(term.textarea===document.activeElement,'Disconnected terminal lost focus')
+    if (action==='enter') {
+      check(!enter(),'Enter was not intercepted')
+      enter(true)
+    } else click('footer .reconnect')
+    await wait('same tab resumed', async () => !term.options.disableStdin && term.textarea===document.activeElement &&
+      (await bridge.smokeScreen(id)).screen.includes('Loopback terminal'))
+    check(terminals.get(id)===term && label()===original && await order()===before,'Reconnect replaced or moved a tab')
+    const buffer = term.buffer.normal
+    check(Array.from({length:buffer.baseY},(_,i)=>buffer.getLine(i)?.translateToString(true)).some(line=>line?.includes(marker)), 'Lost scrollback')
+    term.input('resumed-'+action+'\r')
+    await wait('reconnected terminal echo', async () => (await bridge.smokeScreen(id)).screen.includes('Loopback terminal\nresumed-'+action))
+    check(!(await bridge.smokeScreen(id)).screen.includes(marker),'Old output leaked into new screen')
+  }
+}
+
 export async function runSmoke(terminals: Map<string, Terminal>) {
   await workspaceSmoke()
   await hostKeyUpdateSmoke()
@@ -533,6 +565,7 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   first.input('中文\r')
   await screen(a, 'Chinese echo', v => v.screen.includes('中文'))
   const b = await duplicate(true)
+  await reconnectSmoke(b,terminals)
   terminals.get(b)!.input('isolated\r')
   await screen(b, 'independent input', v => v.screen.includes('isolated'))
   click('.quick-item:last-child')

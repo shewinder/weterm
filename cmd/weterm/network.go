@@ -27,6 +27,7 @@ type networkTabs struct {
 type connection struct {
 	id, host, protocol, username string
 	quick                        *quickRun
+	cancelRedial                 context.CancelFunc
 	port                         int
 	duplicateOptions             []byte
 	agentTab                     *sessionview.Tab
@@ -53,13 +54,22 @@ func (n *networkTabs) lookup(id string) *live.Terminal {
 	}
 	return nil
 }
+
+// Called under networkTabs.mu. Closing a tab also interrupts any ongoing dial.
+func (c *connection) close() {
+	if c.cancelRedial != nil {
+		c.cancelRedial()
+	}
+	c.revoke()
+	c.t.Close()
+}
+
 func (n *networkTabs) shutdown() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.shuttingDown = true
 	for _, c := range n.tabs {
-		c.revoke()
-		c.t.Close()
+		c.close()
 	}
 	n.tabs = nil
 }
@@ -78,6 +88,8 @@ type tabDial struct {
 }
 
 func protectTabDial(o live.Options) []byte {
+	// Approval of a changed SSH key is valid only for the original handshake.
+	o.TrustHostKey = false
 	raw, err := json.Marshal(tabDial{Options: o, NoDefaultKeys: o.NoDefaultKeys})
 	if err != nil {
 		return nil
@@ -100,20 +112,28 @@ func (b *WeTermBridge) DuplicateTab(ctx context.Context, id string) (string, err
 	}
 	encrypted := c.duplicateOptions
 	n.mu.Unlock()
+	opts, err := restoreTabDial(encrypted)
+	if err != nil {
+		return "", err
+	}
+	return n.connect(ctx, opts, nil, b.mcpTabsChanged)
+}
+
+func restoreTabDial(encrypted []byte) (live.Options, error) {
 	if len(encrypted) == 0 {
-		return "", errors.New("无法复用此标签的连接参数")
+		return live.Options{}, errors.New("无法复用此标签的连接参数")
 	}
 	raw, err := protectCredential(encrypted, false)
 	if err != nil {
-		return "", errors.New("无法读取临时连接参数")
+		return live.Options{}, errors.New("无法读取临时连接参数")
 	}
 	defer clear(raw)
 	var dial tabDial
 	if err := json.Unmarshal(raw, &dial); err != nil {
-		return "", errors.New("临时连接参数无效")
+		return live.Options{}, errors.New("临时连接参数无效")
 	}
 	dial.Options.NoDefaultKeys = dial.NoDefaultKeys
-	return n.connect(ctx, dial.Options, nil, b.mcpTabsChanged)
+	return dial.Options, nil
 }
 
 func (n *networkTabs) connect(ctx context.Context, o live.Options, owner *deviceAgent, changed func()) (string, error) {
@@ -147,16 +167,75 @@ func (n *networkTabs) connectTab(ctx context.Context, o live.Options, id string,
 		c.grant = &grant{agent: owner, created: true, claimed: true, cancelled: make(chan struct{})}
 	}
 	n.tabs = append(n.tabs, c)
-	go func() {
-		t.Run()
-		n.mu.Lock()
-		c.revoke()
-		n.mu.Unlock()
-		if changed != nil {
-			changed()
-		}
-	}()
+	go n.run(c, changed)
 	return id, nil
+}
+
+func (n *networkTabs) run(c *connection, changed func()) {
+	c.t.Run()
+	n.mu.Lock()
+	c.revoke()
+	n.mu.Unlock()
+	if changed != nil {
+		changed()
+	}
+}
+
+// ReconnectManual replaces only a disconnected tab. A fresh connection object
+// keeps old readers, grants and screen revisions separate from the new stream.
+func (b *WeTermBridge) ReconnectManual(ctx context.Context, id string) error {
+	n := &b.network
+	n.mu.Lock()
+	old := n.find(id)
+	if old == nil || n.shuttingDown || n.notify == nil {
+		n.mu.Unlock()
+		return errors.New("标签已关闭")
+	}
+	if _, closed := old.t.Position(); !closed {
+		n.mu.Unlock()
+		return errors.New("会话尚未断开")
+	}
+	if old.cancelRedial != nil || old.grant != nil || old.quick != nil || old.writing {
+		n.mu.Unlock()
+		return errors.New("会话正在使用中，请稍后重试")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	old.cancelRedial = cancel
+	notify := n.notify
+	n.mu.Unlock()
+	defer func() {
+		cancel()
+		n.mu.Lock()
+		old.cancelRedial = nil
+		n.mu.Unlock()
+	}()
+	opts, err := restoreTabDial(old.duplicateOptions)
+	if err != nil {
+		return err
+	}
+	t, err := live.Connect(ctx, opts, func() { notify(id) })
+	if err != nil {
+		return err
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if !n.shuttingDown && ctx.Err() == nil {
+		for i, tab := range n.tabs {
+			if tab != old {
+				continue
+			}
+			next := &connection{id: id, t: t, host: old.host, protocol: old.protocol, port: old.port, username: old.username,
+				agentTab: old.agentTab, duplicateOptions: old.duplicateOptions}
+			n.tabs[i] = next
+			go n.run(next, b.mcpTabsChanged)
+			return nil
+		}
+	}
+	t.Close()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return errors.New("标签已关闭")
 }
 
 func (b *WeTermBridge) ResizeManual(id string, cols, rows int) error {
@@ -185,8 +264,7 @@ func (b *WeTermBridge) closeDesktop(id string) error {
 func (n *networkTabs) closeLocked(id string) error {
 	for i, c := range n.tabs {
 		if c.id == id {
-			c.revoke()
-			c.t.Close()
+			c.close()
 			copy(n.tabs[i:], n.tabs[i+1:])
 			n.tabs[len(n.tabs)-1] = nil
 			n.tabs = n.tabs[:len(n.tabs)-1]

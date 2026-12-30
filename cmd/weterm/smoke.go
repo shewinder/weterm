@@ -76,6 +76,19 @@ func (b *WeTermBridge) SmokeTerminal(ctx context.Context) (string, error) {
 	return id, nil
 }
 
+// SmokeDisconnect closes only the transport, leaving its tab available for redial.
+func (b *WeTermBridge) SmokeDisconnect(id string) error {
+	if !b.smoke {
+		return os.ErrPermission
+	}
+	t := b.network.lookup(id)
+	if t == nil {
+		return errors.New("missing fixture tab")
+	}
+	t.Close()
+	return nil
+}
+
 // SmokeScreen inspects the acknowledged snapshot, not the frontend buffer.
 func (b *WeTermBridge) SmokeScreen(id string) sessionview.Screen {
 	if b.smoke {
