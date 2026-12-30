@@ -1,0 +1,32 @@
+.quick-bar, .quick-buttons:not([hidden]), .quick-list, .quick-row, .quick-editor .quick-row label { display:flex; align-items:center; gap:6px; min-width:0; }
+.quick-bar { flex:none; height:40px; background:var(--panel); border-top:1px solid var(--line); padding:0 10px; font-size:12px; }
+.quick-list { overflow:auto hidden; padding:3px 0; }
+.quick-list:empty { display:none; }
+.quick-bar [data-color=blue] { --chip:#85c4ff; }
+.quick-bar [data-color=green] { --chip:#70dbb2; }
+.quick-bar [data-color=red] { --chip:#ff9692; }
+.quick-bar [data-color=orange] { --chip:#ffc176; }
+.quick-item { flex:none; max-width:200px; font-weight:500; color:var(--chip,var(--ink)); background:var(--surface); border:1px solid #34424e; height:26px; }
+.quick-item:enabled:hover { border-color:var(--chip,var(--accent)); }
+.quick-item span,.quick-bar [role=status] { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.quick-item[aria-disabled=true] { opacity:.48; cursor:default; }
+.quick-add { color:var(--muted); }
+.quick-stop { margin-left:auto; color:#ff9692; }
+.quick-bar .lucide { width:14px; height:14px; }
+.quick-menu { width:154px; }
+.quick-bar dialog:has(.quick-editor) { width:min(620px,92vw); }
+.quick-bar .quick-editor { display:grid; gap:14px; font-size:13px; }
+.quick-bar .quick-fields { display:grid; grid-template-columns:1fr 154px; gap:12px; }
+.quick-editor textarea { width:100%; resize:vertical; min-height:120px; height:clamp(130px,29vh,300px); border-radius:6px; border:1px solid #394450; background:var(--field); color:inherit; padding:12px; font:13px/1.65 var(--mono); }
+.quick-editor textarea:focus { outline:1px solid var(--accent); }
+.quick-row { flex-wrap:wrap; gap:12px; }
+.quick-row select,.quick-row input[type=number] { height:30px; }
+.quick-row select { max-width:144px; }
+.quick-row input[type=number] { width:92px; }
+.quick-color { border-radius:50%; background:var(--chip,var(--muted)); width:16px; height:16px; padding:0; }
+.quick-color[aria-pressed=true],.quick-color:enabled:hover { outline:1px solid var(--ink); outline-offset:3px; background:var(--chip,var(--muted)); }
+.quick-editor summary { cursor:pointer; color:var(--accent); }
+.quick-editor .paste-actions { margin:0; }
+.quick-prompt p { white-space:pre-wrap; max-height:42vh; overflow:auto; color:var(--ink); }
+.quick-prompt input { width:100%; }
+footer [aria-pressed=true] { color:var(--accent); }

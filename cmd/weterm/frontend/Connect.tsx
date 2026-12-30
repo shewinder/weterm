@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowRight, Bookmark, Check, ChevronDown, History, KeyRound, LoaderCircle, Server, Settings2, SlidersHorizontal, Terminal, Trash2 } from 'lucide-react'
 import { defaultTerminalPreset, endpoint, label, profile, promptError, sameLogin, terminalSettings, type Profile, type TerminalPreset } from './profiles'
 import { TerminalFields } from './TerminalPresets'
@@ -39,6 +39,7 @@ export function Connect({ initial, recent, groups, terminalProfiles, managePrese
   const [loading, setLoading] = useState(!!credentialID)
   const [saving, setSaving] = useState(false)
   const [hostKeyChange, setHostKeyChange] = useState<{old:string; next:string; item:Profile} | null>(null)
+  const hostKeyDialog = useRef<HTMLDialogElement>(null)
   const ssh = draft.protocol === 'ssh'
   const presets = terminalProfiles.filter(p => p.protocol === 'any' || p.protocol === draft.protocol)
   // The selection is local to this form. Replacing a template never updates a draft.
@@ -46,6 +47,12 @@ export function Connect({ initial, recent, groups, terminalProfiles, managePrese
   const current = JSON.stringify(terminalSettings(draft.protocol, draft))
   const matches = (p: TerminalPreset) => JSON.stringify(terminalSettings(draft.protocol, p)) === current
   const selected = terminalEditing ? undefined : chosen && presets.includes(chosen) && matches(chosen) ? chosen : presets.find(matches)
+  useEffect(() => {
+    const dialog = hostKeyDialog.current
+    if (!dialog) return
+    dialog.showModal()
+    return () => dialog.close()
+  }, [hostKeyChange])
   useEffect(() => {
     setDraft(p => ({...p, name:initial.name}))
   }, [initial.name])
@@ -138,11 +145,11 @@ export function Connect({ initial, recent, groups, terminalProfiles, managePrese
     } finally { setSaving(false) }
   }
   return <div className="start-page">
-    {hostKeyChange && <dialog open className="host-key-dialog">
+    {hostKeyChange && <dialog ref={hostKeyDialog} className="host-key-dialog">
       <h3>SSH 主机密钥已变化</h3>
       <p>这台设备返回了新的主机密钥。确认设备身份后再更新记录。</p>
       <dl><dt>旧指纹</dt><dd>{hostKeyChange.old}</dd><dt>新指纹</dt><dd>{hostKeyChange.next}</dd></dl>
-      <div className="paste-actions"><button className="secondary" onClick={() => setHostKeyChange(null)}>取消</button><button className="primary" onClick={() => void replaceHostKey()}>更新并重连</button></div>
+      <div className="paste-actions"><button className="secondary" disabled={saving} onClick={() => setHostKeyChange(null)}>取消</button><button className="primary" disabled={saving} onClick={() => void replaceHostKey()}>更新并重连</button></div>
     </dialog>}
     <div className="start-content">
       <div className="intro">

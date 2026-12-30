@@ -94,6 +94,9 @@ func (c *connection) tab() sessionview.Tab {
 	return t
 }
 func (c *connection) revoke() {
+	if c.quick != nil {
+		c.quick.cancel()
+	}
 	if g := c.grant; g != nil {
 		if !g.paused {
 			close(g.cancelled)

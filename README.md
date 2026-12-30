@@ -26,6 +26,31 @@ Windows x64、WebView2。双击 `dist/WeTerm.exe` 运行，不需要安装开发
 - 会话和最近连接保存的是当时的参数，不绑定方案。重新打开非默认配置时显示「自定义」。修改或删除方案不影响已有会话；要更新某台设备，重新选择方案并保存会话即可。
 - 旧工作区加载时保留已有编码、回车和退格设置，下次保存时写入版本 2。MCP 使用已保存 SSH 账号连接时也会采用该会话的终端参数；直接 `open` 新建 Telnet 仍由 Agent 处理登录。
 
+### 快捷命令
+
+在终端底部点 `＋` 新建，单击执行，悬停预览，右键编辑、复制或删除，拖到其他按钮上排序。底栏「快捷命令」可隐藏或恢复整行。所有标签共享命令和顺序，保存在 `workspace.json`。内容按原文存储，不要写入密码。只运行自己信任的脚本。
+
+**简单命令**每行一条，按当前终端的编码和回车设置发送。「自动回车」默认开启，关闭只影响最后一行。行间延时 0–10000 毫秒，不等待回显。可为每个按钮设置颜色和执行前确认。
+
+- `display interface {{input:接口名}}` 会弹出输入框，同名参数每次执行只问一次。取消或变量不可用时整条快捷命令都不发送。
+- `{{host}}`、`{{port}}`、`{{username}}` 来自本次连接；`{{local_ip}}` 是建立这条连接实际使用的本机 IP。
+- `{{ftp_ip}}`、`{{ftp_port}}`、`{{ftp_user}}` 取运行中的 FTP 服务信息。监听所有 IPv4 网卡时使用本连接源地址。
+
+**JavaScript** 使用 goja，同步执行，不做 `{{...}}` 替换。例：从设备回显中提取唯一的启动配置文件路径，再查看文件。请根据设备输出调整匹配规则，使用提取结果之前校验允许的字符和匹配数量。
+
+```js
+const out = term.exec("display startup");
+const files = [...out.matchAll(/^\s*Startup saved-configuration file:[ \t]*(flash:\/[\w.-]+)[ \t]*$/gm)];
+if (files.length === 1) term.exec("dir " + files[0][1]);
+else term.message("未找到唯一的配置文件");
+```
+
+- `term.exec(line, timeoutMs = 10000, endText = "")` 发送单行并回车，返回从发送时起的新回显（含命令回显及结束标记，移除常见 ANSI 转义、统一为 LF）。默认根据末行 `<设备>`、`[设备]`、`#`、`$`、`>` 等提示符和 100 毫秒静默判断结束，并非设备执行成功的保证。特殊提示符可传入确切结束文本。注意避免匹配命令自身的回显。
+- `term.send(text)` 不自动回车，`term.sendLine(line)` 自动回车，均不等待。`term.wait(text, timeoutMs = 10000)` 从最近一次发送或等待结束处起，返回直到指定文本首次出现的回显；同批剩余内容可继续等待。`exec` 和 `sendLine` 拒绝换行及控制字符。
+- `term.sleep(ms)` 延时；`term.input(title)` 返回单行输入；`term.confirm(text)` 返回布尔值；`term.message(text)` 显示消息。`term.host`、`term.port`、`term.username`、`term.localIP`、`term.ftpIP`、`term.ftpPort`、`term.ftpUser` 对应上述连接和 FTP 信息（FTP 未启动时相关属性为 `undefined`）。
+- 单次运行绑定点击时的连接，切换标签不会改变目标。已委托、已断开的连接不可执行。执行期间锁定该连接的手动输入和委托，可点「停止」；停止不会撤回已发出的命令。断开、超时或回显被截断会终止运行。
+- 脚本由同一 EXE 的独立子进程执行，不提供 WebView、Node.js、文件或系统命令接口。单次运行最长 120 秒，脚本进程内存上限 256 MiB，最多 1000 次终端 API 调用，累计发送不超过 1 MiB。
+
 ## 构建与验证
 
 从源码构建需要 Go 1.27.3+、Node 22.12+、npm。脚本优先使用 .tools/go/bin 下的本地 Go。首次安装依赖需要联网，不需要 Bun。在本目录运行：

@@ -81,6 +81,10 @@ func trayIcon() []byte {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == quickWorkerFlag {
+		runQuickWorker()
+		return
+	}
 	web, err := fs.Sub(assets, "frontend/dist")
 	if err != nil {
 		log.Fatal(err)

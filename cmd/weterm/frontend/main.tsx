@@ -3,12 +3,13 @@ import { createRoot } from 'react-dom/client'
 import type { Terminal } from '@xterm/xterm'
 import {
   Bot, ChevronRight, CircleAlert, CopyPlus, FolderSync, History, House, Keyboard, LoaderCircle, Monitor,
-  PanelLeft, Plus, Search, Settings2, Star, TerminalSquare, X,
+  PanelLeft, Plus, Zap, Search, Settings2, Star, TerminalSquare, X,
 } from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
 import './style.css'
 import { events, WeTermBridge as bridge, type Tab } from './adapter'
 import { FtpPanel } from './FtpPanel'
+import { QuickBar } from './QuickBar'
 import { Connect } from './Connect'
 import { Sidebar, TabLabel, copyTabMeta, type Side, type TabMeta } from './Sidebar'
 import { AgentPanel, Dialog, Finder, Settings, shortcuts, type Tool } from './Tools'
@@ -39,6 +40,7 @@ function App() {
   const [unread, setUnread] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(true)
   const [connecting, setConnecting] = useState(false)
+  const [quickTarget, setQuickTarget] = useState('')
   const [duplicating, setDuplicating] = useState(false)
   const [tabMenu, setTabMenu] = useState<{id:string; x:number; y:number} | null>(null)
   const [error, setError] = useState('')
@@ -396,7 +398,7 @@ function App() {
             <option value="">任意客户端</option>
             {peers.map(name => <option key={name} value={name}>{name}</option>)}
           </select>}
-          <button disabled={busy} data-action="offer" title="共享当前屏幕和后续输出，允许接管的客户端直接输入" onClick={() => control('offer')}>完全托管</button>
+          <button disabled={busy || quickTarget === active} data-action="offer" title="共享当前屏幕和后续输出，允许接管的客户端直接输入" onClick={() => control('offer')}>完全托管</button>
         </>}
       </div>}
       {error && <div role="alert"><CircleAlert/>{error}<button title="关闭提示" onClick={() => setError('')}><X/></button></div>}
@@ -405,10 +407,14 @@ function App() {
           groups={library.groups} terminalProfiles={terminalProfiles} managePresets={() => setTool('presets')}
           pick={pick} quick={quick} connect={connect} save={saveForm}/>}
         <Suspense fallback={<small>正在加载终端…</small>}>
-          {tabs.map(({id, managed, paused, offered}) => <TerminalPane paused={paused} offered={offered} key={id} id={id} active={id === active} managed={managed}
+          {tabs.map(({id, managed, paused, offered}) => <TerminalPane running={quickTarget === id} paused={paused} offered={offered} key={id} id={id} active={id === active} managed={managed}
             terminals={terminals} markUnread={markUnread} debug={prefs.debug} font={prefs.font} rightClickMenu={prefs.rightClickMenu} markOffline={markOffline}/>)}
         </Suspense>
       </div>
+      <QuickBar active={active} hidden={prefs.hideCommands} commands={library.commands}
+        locked={!current || busy || !!meta[active]?.offline || current.managed || current.offered || current.paused}
+        targetName={selectedProfile ? endpoint(selectedProfile) : active} running={setQuickTarget} report={setError}
+        save={edit => store(lib => ({...lib,commands:edit(lib.commands)}))}/>
     </section>
     <FtpPanel active={active} visible={ftpOpen} onRunning={setFtpRunning} hide={() => { setFtpOpen(false); terminals.get(active)?.focus() }}/>
     <footer>
@@ -419,6 +425,8 @@ function App() {
         {meta[active]?.offline && <button onClick={() => pick(selectedProfile)}>重新连接</button>}</>}
       <div className="spacer"/>
       {selectedProfile && <span>{selectedProfile.encoding}　{selectedProfile.enter}</span>}
+      {active && <button disabled={!!quickTarget} aria-pressed={!prefs.hideCommands} title={prefs.hideCommands ? '显示快捷命令栏' : '隐藏快捷命令栏'}
+        onClick={() => store(lib => ({...lib,prefs:{...lib.prefs,hideCommands:!lib.prefs.hideCommands}}))}><Zap/>快捷命令</button>}
       <button onClick={() => setTool('shortcuts')}><Keyboard/>快捷键</button>
     </footer>
     {tool && <Dialog title={titles[tool]} close={() => setTool(undefined)}>

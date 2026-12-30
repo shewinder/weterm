@@ -42,6 +42,7 @@ type terminalProfile struct {
 }
 
 type workspaceDocument struct {
+	Commands         []QuickCommand     `json:"commands,omitempty"`
 	Version          int                `json:"version"`
 	Saved            []workspaceProfile `json:"saved"`
 	Recent           []workspaceProfile `json:"recent"`
@@ -49,6 +50,7 @@ type workspaceDocument struct {
 	Groups           []string           `json:"groups"`
 	Collapsed        []string           `json:"collapsed"`
 	Prefs            struct {
+		HideCommands   bool `json:"hideCommands,omitempty"`
 		Font           int  `json:"font"`
 		RightClickMenu bool `json:"rightClickMenu"`
 	} `json:"prefs"`
@@ -95,6 +97,16 @@ func parseWorkspace(data []byte) (workspaceDocument, error) {
 	}
 	for i := range doc.Recent {
 		doc.Recent[i].Fingerprint = ""
+	}
+	commandIDs := map[string]bool{}
+	for _, q := range doc.Commands {
+		if err := q.validate(); err != nil {
+			return doc, err
+		}
+		if commandIDs[q.ID] {
+			return doc, errors.New("重复的快捷命令 ID")
+		}
+		commandIDs[q.ID] = true
 	}
 	presetIDs := map[string]bool{}
 	presetNames := map[string]bool{}

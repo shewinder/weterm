@@ -25,14 +25,15 @@ type networkTabs struct {
 	shuttingDown bool
 }
 type connection struct {
-	id, host, protocol string
-	port               int
-	duplicateOptions   []byte
-	agentTab           *sessionview.Tab
-	t                  *live.Terminal
-	screen             sessionview.Screen
-	grant              *grant
-	writing            bool
+	id, host, protocol, username string
+	quick                        *quickRun
+	port                         int
+	duplicateOptions             []byte
+	agentTab                     *sessionview.Tab
+	t                            *live.Terminal
+	screen                       sessionview.Screen
+	grant                        *grant
+	writing                      bool
 }
 
 func (n *networkTabs) find(id string) *connection {
@@ -133,7 +134,7 @@ func (n *networkTabs) connectTab(ctx context.Context, o live.Options, id string,
 	if err != nil {
 		return "", err
 	}
-	c := &connection{id: id, t: t, host: o.Host, protocol: o.Protocol, port: o.Port, duplicateOptions: protectTabDial(o)}
+	c := &connection{id: id, t: t, host: o.Host, username: o.Username, protocol: o.Protocol, port: o.Port, duplicateOptions: protectTabDial(o)}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.shuttingDown || ctx.Err() != nil || (owner != nil && n.agents[owner.name] != owner) {
@@ -203,6 +204,10 @@ func (b *WeTermBridge) Exchange(id, input string, since int) (live.Delta, error)
 		return live.Delta{}, errors.New("session closed")
 	}
 	if input != "" {
+		if c.quick != nil {
+			n.mu.Unlock()
+			return live.Delta{}, errors.New("quick command running")
+		}
 		if c.grant != nil || c.writing {
 			n.mu.Unlock()
 			return live.Delta{}, errors.New("session controlled by MCP")

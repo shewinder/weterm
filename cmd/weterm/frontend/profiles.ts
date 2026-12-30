@@ -1,4 +1,4 @@
-import type { Options } from './adapter'
+import type { Options, QuickCommand } from './adapter'
 
 export type TerminalSettings = Required<Pick<Options, 'encoding' | 'enter' | 'backspace' | 'terminalType' | 'userPrompts' | 'passwordPrompts'>>
 export type Profile = Omit<Options, 'password'> & TerminalSettings & {
@@ -13,10 +13,10 @@ export type TerminalPreset = TerminalSettings & {
   name: string
   protocol: 'any' | 'ssh' | 'telnet'
 }
-export type Preferences = { font: number; debug: boolean; rightClickMenu: boolean }
-export type Library = { saved: Profile[]; recent: Profile[]; groups: string[]; collapsed: string[]; terminalProfiles: TerminalPreset[]; prefs: Preferences }
+export type Preferences = { hideCommands: boolean; font: number; debug: boolean; rightClickMenu: boolean }
+export type Library = { commands: QuickCommand[]; saved: Profile[]; recent: Profile[]; groups: string[]; collapsed: string[]; terminalProfiles: TerminalPreset[]; prefs: Preferences }
 export const storageKey = 'weterm:workspace:v1'
-export const defaults: Preferences = { font: 15, debug: false, rightClickMenu: false }
+export const defaults: Preferences = { hideCommands: false, font: 15, debug: false, rightClickMenu: false }
 
 export const defaultTerminalPreset = (): TerminalPreset => terminalPreset({
   id: 'default', name: '默认', protocol: 'any', encoding: 'UTF-8', enter: 'CRLF',
@@ -129,10 +129,10 @@ export function addRecent(recent: Profile[], source: Profile) {
 }
 
 export function serialize(lib: Library) {
-  const { font, rightClickMenu } = lib.prefs
+  const { font, rightClickMenu, hideCommands } = lib.prefs
   return JSON.stringify({ version:2, groups:lib.groups, collapsed:lib.collapsed,
     terminalProfiles: lib.terminalProfiles.map(terminalPreset),
-    saved: lib.saved.map(profile), prefs: { font, rightClickMenu },
+    saved: lib.saved.map(profile), commands:lib.commands, prefs: { font, rightClickMenu, hideCommands },
     recent: lib.recent.slice(0, 20).map(p => profile({ ...p, fingerprint: '' })) })
 }
 
@@ -144,6 +144,7 @@ export function loadLibrary(raw: string | null): Library {
   const groups: string[] = [...new Set<string>([...(data.groups ?? []), ...saved.map(p => p.group)].filter(Boolean))]
   const { font } = data.prefs ?? {}
   return {
+    commands: data.commands ?? [],
     saved, groups, collapsed: (data.collapsed ?? []).filter((g:string) => !g || groups.includes(g)),
     terminalProfiles: (() => {
       const stored = Array.isArray(data.terminalProfiles) ? data.terminalProfiles.map(terminalPreset) : []
@@ -151,7 +152,7 @@ export function loadLibrary(raw: string | null): Library {
         ...stored.filter((p: TerminalPreset) => p.id && p.id !== 'default' && p.name)]
     })(),
     recent: (data.recent ?? []).slice(0, 20).map(profile).map((p: Profile) => profile({ ...p, fingerprint: '' })),
-    prefs: { ...defaults, rightClickMenu: data.prefs?.rightClickMenu === true,
+    prefs: { ...defaults, hideCommands:data.prefs?.hideCommands === true, rightClickMenu: data.prefs?.rightClickMenu === true,
       font: Number.isInteger(font) && font >= 11 && font <= 24 ? font : defaults.font },
   }
 }

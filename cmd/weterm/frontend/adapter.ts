@@ -68,6 +68,24 @@ export interface Preferences {
   autoStart: boolean;
 }
 
+export interface QuickCommand {
+  id: string;
+  name: string;
+  kind: string;
+  body: string;
+  color: string;
+  enter: boolean;
+  confirm: boolean;
+  delay: number;
+}
+
+export interface QuickPrompt {
+  token: string;
+  seq: number;
+  kind: string;
+  text: string;
+}
+
 /** Screen is the acknowledged terminal grid at a particular output revision. */
 export interface Screen {
   revision: number;
@@ -120,6 +138,7 @@ export interface Task {
 // ---- Services ----
 
 export const WeTermBridge = {
+  answerQuick: bind<[string, string, number, string, boolean], void>("WeTermBridge.AnswerQuick", (id: string, token: string, seq: number, value: string, ok: boolean) => [id, token, seq, value, ok]),
   chooseFTPDirectory: bind<[], string>("WeTermBridge.ChooseFTPDirectory", () => []),
   closeSession: bind<[string], void>("WeTermBridge.CloseSession", (id: string) => [id]),
   connectManual: bind<[Options], string>("WeTermBridge.ConnectManual", (o: Options) => [o]),
@@ -159,6 +178,11 @@ export const WeTermBridge = {
   report: bind<[string], void>("WeTermBridge.Report", (result: string) => [result]),
   resetAgentToken: bind<[], void>("WeTermBridge.ResetAgentToken", () => []),
   resizeManual: bind<[string, number, number], void>("WeTermBridge.ResizeManual", (id: string, cols: number, rows: number) => [id, cols, rows]),
+  /**
+   * Reserve the exact connection for the entire run, including waits and dialogs.
+   * Reads, screen acknowledgments, stop and close never need to wait for the VM.
+   */
+  runQuick: bind<[string, string, QuickCommand], void>("WeTermBridge.RunQuick", (id: string, token: string, q: QuickCommand) => [id, token, q]),
   saveCredential: bind<[string, string], void>("WeTermBridge.SaveCredential", (id: string, password: string) => [id, password]),
   saveFTPSettings: bind<[Preferences], void>("WeTermBridge.SaveFTPSettings", (c: Preferences) => [c]),
   /**
@@ -186,6 +210,7 @@ export const WeTermBridge = {
   smokeTerminal: bind<[], string>("WeTermBridge.SmokeTerminal", () => []),
   startFTP: bind<[Preferences], void>("WeTermBridge.StartFTP", (c: Preferences) => [c]),
   stopFTP: bind<[], void>("WeTermBridge.StopFTP", () => []),
+  stopQuick: bind<[string, string], void>("WeTermBridge.StopQuick", (id: string, token: string) => [id, token]),
   tabs: bind<[], Tab[]>("WeTermBridge.Tabs", () => []),
   testWindow: bind<[], boolean>("WeTermBridge.TestWindow", () => []),
 } as const;
@@ -197,4 +222,5 @@ export const events = {
   ftpImportProgress: event<ImportProgress>("ftp-import-progress"),
   outputReady: event<string>("output-ready"),
   tabsChanged: event<boolean>("tabs-changed"),
+  quickPrompt: event<QuickPrompt>("quick-prompt"),
 } as const;

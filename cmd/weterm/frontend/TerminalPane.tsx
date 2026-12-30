@@ -10,6 +10,7 @@ import { events, WeTermBridge as bridge } from './adapter'
 type Props = {
   id: string
   active: boolean
+  running: boolean
   paused: boolean
   offered: boolean
   managed: boolean
@@ -22,7 +23,7 @@ type Props = {
 }
 
 // Keep the xterm instance, output cursor and pending input alive when hidden.
-export default function TerminalPane({ id, active, managed, offered, paused, terminals, markUnread, markOffline, font, debug, rightClickMenu }: Props) {
+export default function TerminalPane({ id, active, running, managed, offered, paused, terminals, markUnread, markOffline, font, debug, rightClickMenu }: Props) {
   const [offline,setOffline] = useState(false)
   const [warning, setWarning] = useState('')
   const resizeGrid = useRef<() => void>(() => {})
@@ -102,7 +103,7 @@ export default function TerminalPane({ id, active, managed, offered, paused, ter
             // A resize/output callback may finish between closing and unmount.
             if (!(await bridge.tabs()).some(tab => tab.id === id)) return
           }
-          if (String(e).includes('session controlled by MCP')) {
+          if (String(e).includes('session controlled by MCP') || String(e).includes('quick command running')) {
             pending = ''; dirty = true; log('控制权已切换，未发送输入'); return
           }
           setWarning(String(e))
@@ -156,12 +157,12 @@ export default function TerminalPane({ id, active, managed, offered, paused, ter
   useLayoutEffect(() => {
     const term = terminals.get(id)
     if (!term) return
-    term.options.disableStdin = managed || offered || offline
-    if (active) {
+    term.options.disableStdin = running || managed || offered || offline
+    if (active && !document.querySelector('dialog[open]')) {
       if (finding) findField.current?.select()
       else term.focus()
     }
-  }, [active, managed, offered, terminals, id, offline, finding])
+  }, [active, running, managed, offered, terminals, id, offline, finding])
 
   useEffect(() => {
     if (!active) return
@@ -196,7 +197,7 @@ export default function TerminalPane({ id, active, managed, offered, paused, ter
   }
 
   return <div className="pane" data-pane={id} inert={!active}>
-    <TerminalSurface terminal={() => terminals.get(id)} active={active} locked={managed || offered || paused || offline}
+    <TerminalSurface terminal={() => terminals.get(id)} active={active} locked={running || managed || offered || paused || offline}
       rightClickMenu={rightClickMenu} warn={setWarning}>
       <div className="terminal" ref={panel}/>
     </TerminalSurface>
@@ -215,7 +216,7 @@ export default function TerminalPane({ id, active, managed, offered, paused, ter
       <button title="关闭查找 (Esc)" onClick={closeFind}><X/></button>
     </div>}
     {warning && <div role="alert">{warning}<button onClick={() => setWarning('')}>关闭</button></div>}
-    <nav><small>{offline ? '已断开' : paused ? '已暂停' : offered ? '等待接管' : managed ? '完全托管' : '人工操作'}</small>
+    <nav><small>{offline ? '已断开' : running ? '快捷命令中' : paused ? '已暂停' : offered ? '等待接管' : managed ? '完全托管' : '人工操作'}</small>
       <span>{grid}</span>
       <button className="find-output" title="查找终端输出 (Ctrl+Shift+F)" onClick={() => { setFinding(true); findField.current?.select() }}><Search/>查找</button>
     </nav>

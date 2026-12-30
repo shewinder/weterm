@@ -1,4 +1,4 @@
-import type { Terminal } from '@xterm/xterm'
+﻿import type { Terminal } from '@xterm/xterm'
 import { WeTermBridge as bridge, type Screen } from './adapter'
 import { addRecent, currentProfile, defaults, loadLibrary, parseTarget, profile, rememberedLogin, restoreWorkspace, serialize } from './profiles'
 
@@ -172,7 +172,7 @@ async function workspaceSmoke() {
     check(rememberedLogin({...remembered,...patch},[remembered]).id !== remembered.id,'Password crossed accounts')
   }
   check(loadLibrary(serialize({...loadLibrary(null),saved:[remembered]})).saved[0].desktopOnly === true, 'Desktop scope lost on reload')
-  const encoded = serialize({saved:[secret,ssh],recent:addRecent([],historyEntry),prefs:defaults,groups:['Empty'],collapsed:['Empty'],terminalProfiles:[]})
+  const encoded = serialize({commands:[],saved:[secret,ssh],recent:addRecent([],historyEntry),prefs:defaults,groups:['Empty'],collapsed:['Empty'],terminalProfiles:[]})
   const restored = loadLibrary(encoded)
   check(restored.groups[0]==='Empty' && restored.collapsed[0]==='Empty', 'Group persistence')
   check(!encoded.includes('never-store-me') && restored.saved[0].host === 'test.local', 'Profile persistence')
@@ -201,6 +201,29 @@ async function workspaceSmoke() {
   await presetSmoke()
   await telnetFormSmoke()
   await groupSmoke()
+}
+
+async function hostKeyUpdateSmoke() {
+  const original = bridge.connectManual
+  let attempts = 0
+  Object.assign(bridge, {connectManual: async (options: Parameters<typeof original>[0]) => {
+    attempts++
+    if (attempts === 1) throw Error('SSH 主机密钥已变化: address=edge.example.test:22 old=SHA256:oldfingerprint new=SHA256:newfingerprint')
+    check(options.trustHostKey === true && options.fingerprint === '', 'Update did not trust the displayed replacement key')
+    return 'host-key-fixture'
+  }})
+  try {
+    click('.add')
+    await wait('host key fixture form', () => document.querySelector<HTMLInputElement>('[name=host]')?.value === '')
+    click('.protocol button:last-child')
+    input('[name=host]','edge.example.test')
+    input('[name=username]','fixture')
+    click('[value=connect]')
+    await wait('host key replacement prompt', () => !!document.querySelector<HTMLDialogElement>('.host-key-dialog')?.matches(':modal'))
+    check(!!document.querySelector('.host-key-dialog')?.textContent?.includes('SHA256:newfingerprint'), 'Replacement prompt omitted new fingerprint')
+    click('.host-key-dialog .primary')
+    await wait('host key replacement retry', () => attempts === 2 && !document.querySelector('.host-key-dialog') && document.querySelector('[role=alert]') === null)
+  } finally { Object.assign(bridge, {connectManual:original}) }
 }
 
 async function groupSmoke() {
@@ -403,8 +426,51 @@ async function shortcutSmoke(term: Terminal) {
   }
 }
 
+async function quickSmoke(id:string, term:Terminal) {
+  const exists = (selector:string) => !!document.querySelector(selector)
+  const name = '.quick-editor input[aria-label="命令名称"]'
+  async function create(label:string,body:string,js=false) {
+    click('.quick-add')
+    await wait('quick editor', () => exists(name))
+    input(name,label)
+    if (js) choose('.quick-editor select[aria-label="命令类型"]','js')
+    input('.quick-editor textarea',body)
+    if (!js) click('.quick-editor [name=quickConfirm]')
+    click('.quick-editor .primary')
+    await wait('saved '+label, () => !exists('dialog[open]') && document.querySelector('.quick-item:last-child')?.textContent === label)
+  }
+  await create('问候','test-{{input:编号}}-{{host}}')
+  click('.quick-item')
+  await wait('quick confirmation', () => exists('.quick-prompt .primary') && !exists('.quick-prompt input'))
+  click('.quick-prompt .primary')
+  await wait('quick input', () => exists('.quick-prompt input'))
+  input('.quick-prompt input','456')
+  click('.quick-prompt .primary')
+  await wait('expanded command',async () => (await bridge.smokeScreen(id)).screen.includes('test-456-127.0.0.1') && exists('.quick-buttons:not([hidden]) .quick-add'))
+  await create('解析',`const out=term.exec("item=123",2000,"123"); term.sleep(300); term.sendLine("parsed-"+out.split("=")[1]);`,true)
+  click('.quick-item:last-child')
+  await wait('JS returned output',async () => (await bridge.smokeScreen(id)).screen.includes('parsed-123') && !term.options.disableStdin && exists('.quick-buttons:not([hidden]) .quick-add'))
+  await create('等待','term.sleep(9000)',true)
+  click('.quick-item:last-child')
+  await wait('quick exclusive', () => exists('.quick-stop') && !!term.options.disableStdin && exists('[data-action=offer]:disabled'))
+  click('.quick-stop')
+  await wait('quick stopped', () => exists('.quick-buttons:not([hidden]) .quick-add') && !term.options.disableStdin && term.textarea===document.activeElement)
+  document.querySelector('.quick-item:last-child')!.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))
+  await wait('quick menu',()=>exists('.quick-menu'))
+  click('.quick-menu button:last-child')
+  await wait('delete command',()=>exists('dialog .danger'))
+  click('dialog .danger')
+  await wait('deleted command',()=>document.querySelectorAll('.quick-item').length===2)
+  click('footer button[aria-pressed=true]')
+  await wait('hidden commands',()=>!exists('.quick-buttons:not([hidden]) .quick-add'))
+  click('footer button[aria-pressed=false]')
+  await wait('visible commands',()=>exists('.quick-buttons:not([hidden]) .quick-add'))
+  term.focus()
+}
+
 export async function runSmoke(terminals: Map<string, Terminal>) {
   await workspaceSmoke()
+  await hostKeyUpdateSmoke()
   const tab = (id: string) => `[data-tab="${id}"]`
   const close = (id: string) => `[data-close="${id}"]`
   const active = (id: string) => !!document.querySelector(`[data-pane="${id}"]:not([inert])`)
@@ -450,6 +516,7 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   await wait('collapse sidebar', () => !document.querySelector('.side-panel'))
   click('.collapse')
   await wait('restore sidebar', () => !!document.querySelector('.side-panel'))
+  await quickSmoke(a,first)
   await shortcutSmoke(first)
   ctrl(first,'f',true)
   await wait('terminal search', () => !!document.querySelector('.term-search input'))
@@ -468,6 +535,12 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   const b = await duplicate(true)
   terminals.get(b)!.input('isolated\r')
   await screen(b, 'independent input', v => v.screen.includes('isolated'))
+  click('.quick-item:last-child')
+  await screen(b, 'script started on duplicate', v => v.screen.includes('item=123') && !!document.querySelector('.quick-stop'))
+  click(tab(a))
+  await screen(b, 'script stayed on duplicate', v => active(a) && focused(a) && v.screen.includes('parsed-123') && !document.querySelector('.quick-stop'))
+  click(tab(b))
+  await wait('return after script', () => active(b) && focused(b))
   const before = await bridge.smokeScreen(b)
   const c = await duplicate(false)
   click(tab(b))
