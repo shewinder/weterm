@@ -67,12 +67,19 @@ func main() {
 		runQuickWorker()
 		return
 	}
+	smoke := len(os.Args) == 2 && os.Args[1] == "--smoke"
+	if !smoke {
+		mygo.App.SetName(appName)
+		if !mygo.App.RequestSingleInstanceLock() {
+			return
+		}
+	}
 	web, err := fs.Sub(assets, "frontend/dist")
 	if err != nil {
 		log.Fatal(err)
 	}
 	mygo.SetFrontend(web)
-	b := &WeTermBridge{smoke: len(os.Args) == 2 && os.Args[1] == "--smoke", done: make(chan string, 1)}
+	b := &WeTermBridge{smoke: smoke, done: make(chan string, 1)}
 	b.testWindow = b.smoke
 	if b.smoke {
 		dir, err := os.MkdirTemp("", "windershell-ftp-smoke-*")
@@ -96,10 +103,15 @@ func main() {
 			log.Printf("窗口图标加载失败：%v", err)
 		}
 		if !b.smoke {
+			showWindow := func() {
+				win.Restore()
+				win.Show()
+			}
+			mygo.App.OnSecondInstance(func([]string, string) { showWindow() })
 			tray, trayErr := mygo.NewTray(mygo.TrayOptions{
 				ID: "windershell.main", Icon: appIcon, ToolTip: appName,
 				Menu: mygo.NewMenu([]*mygo.MenuItem{
-					{Label: "打开 " + appName, Click: func(*mygo.MenuItem, *mygo.Window) { win.Show() }},
+					{Label: "打开 " + appName, Click: func(*mygo.MenuItem, *mygo.Window) { showWindow() }},
 					mygo.Separator(),
 					{Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 				}),
@@ -107,7 +119,7 @@ func main() {
 			if trayErr != nil {
 				log.Printf("系统托盘不可用：%v", trayErr)
 			} else {
-				tray.OnClick(func() { win.Show() })
+				tray.OnClick(showWindow)
 				win.OnClose(func(e *mygo.CloseEvent) {
 					if !e.Quitting {
 						e.PreventDefault()
