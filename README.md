@@ -131,7 +131,7 @@ Content-Type: application/json
 
 在「MCP → 监听端口」输入 1–65535 的整数，点击「应用端口」即可切换，无需重启。即使启动时端口被占用也可在此修改或重试。本机与远程共用同一端口，设置保存在 `%APPDATA%\WinderShell\mcp.json`。新端口被占用时保留原监听。切换成功后请更新 Agent 的 URL 并重新连接，原远程令牌不变。旧版本未保存端口，升级后使用新默认值 `18765`。
 
-升级后请重新连接 Agent 并刷新工具列表。HTTP 服务 `0.10.0` 将 `line` 移入 `actions`，不再接受顶层 `line`。`open` 直接建连，不公开会话库、未共享连接、FTP 或保存的凭据。一个进程只能占用一个监听端口。
+升级后请重新连接 Agent 并刷新工具列表。MCP 服务 `0.11.0` 支持在 `actions` 中使用 `expect` 等待回显。`open` 直接建连，不公开会话库、未共享连接、FTP 或保存的凭据。一个进程只能占用一个监听端口。
 
 ### 使用已有终端
 
@@ -139,16 +139,46 @@ Content-Type: application/json
 2. 默认「任意客户端」：可访问 MCP 的客户端都能看到等待接管的标签，先接管者独占。也可以先选择已连接的客户端编号（如 `HTTP-01`），只委托给它一次。**托管会共享当前整个终端画面及之后的设备输出**，历史增量从委托时开始。请先检查画面，不要在共享状态下输入凭据。等待接管时人工输入也锁定，取消委托后即可手动输入。
 3. Agent 调用 `list_sessions` 找到 `offered: true` 的标签，用它的 `id` 直接调用 `interact`。首次有效交互（包括只读）自动独占接管，列出会话不会接管。请保留同一个 MCP 会话。
 4. `interact` 参数 `{"session_id":"net-01","actions":[],"wait_ms":0}` 读取实时画面。`screen_pending=true` 表示渲染尚未追上输出，稍后只读续查。后续传 `since` 为上一轮 `revision`，可读取期间新输出；`truncated` 表示游标早于委托或超出保留范围。滚动查看历史不会改变共享画面。
-5. 接管后 `interact` 直接发送输入。`wait_ms` 默认 1000，`quiet_ms` 默认 120，范围 0–30000；观察时间从整组输入发送后计算。输出停顿和超时均不表示命令已完成。不要重发不确定的输入。
+5. 接管后 `interact` 直接发送输入。`wait_ms` 默认 1000（含 `expect` 时为 10000），`quiet_ms` 默认 120，范围均为 0–30000 毫秒。输出停顿和超时均不表示命令已完成。不要重发不确定的输入。
 6. 「暂停」停止 Agent 读写，「恢复」不会重放输入。「收回控制」恢复人工输入。`release_session` 或 HTTP 会话结束后，默认委托重新等待接管，暂停状态也保留；指定客户端的委托则恢复人工操作。设备断开、关闭标签或主动收回都会结束托管。网络中断未发送 DELETE 时，要等服务判定会话结束才会重新开放，也可手动收回。已经发出的输入不能撤销。
 
 ### 单行命令和组合输入
 
 调用 `interact` 时，`{"session_id":"net-01","actions":[{"line":"status"}]}` 等价于 `{"session_id":"net-01","actions":[{"text":"status"},{"key":"Enter"}]}`。`line` 只接受单行可打印文本，末尾自动按一次 Enter，遵循标签的回车设置。`{"line":""}` 表示只按回车；只读请省略 `actions` 或传空数组。
 
-`actions` 中每项只能填 `line`、`text`、`key` 之一。例如 `{"session_id":"net-01","actions":[{"line":"status"},{"line":"help"},{"text":"dis"},{"key":"Tab"}]}`。整组先校验再按顺序发送，只有 `line` 自动加回车，动作之间不等待设备响应。需要根据中间输出决定下一步时，拆成多次 `interact`。
+`actions` 中每项只能填 `line`、`text`、`key`、`expect` 之一。例如 `{"session_id":"net-01","actions":[{"line":"status"},{"line":"help"},{"text":"dis"},{"key":"Tab"}]}`。整组先校验再按顺序发送，只有 `line` 自动加回车，相邻输入合并发送，不隐式等待。
 
 `text` 只接受可打印字符；`key` 支持 `Enter`、`Space`、`Tab`、`Backspace`、`Escape`、`Ctrl+C`、`Up`、`Down`、`Right`、`Left`。每次输入上限为 4096 字节（按键展开后、设备编码及回车转换前）。
+
+### 在动作之间等待回显
+
+MCP `interact` 示例（HTTP `POST /sessions/{id}/interact` 省略 `session_id`）：
+
+```json
+{
+  "session_id": "net-01",
+  "actions": [
+    {"line": "display version"},
+    {"expect": ["<SW1>"]},
+    {"line": "display clock"},
+    {"expect": ["<SW1>", "Error:"]}
+  ],
+  "wait_ms": 10000
+}
+```
+
+- `expect` 接受 1–32 个非空、区分大小写的字面串，整批匹配串合计不超过 4096 字节。按回显中最早出现的位置匹配，同位置取数组靠前项。**任一命中都会继续执行**；如果下一步取决于结果，应把等待放在最后，检查 `matched` 后再发起下一次调用。命中不等于执行成功。
+- 发送后只匹配本次发送起的新输出；以 `expect` 开头时从 `since` 开始，省略则从当前位置开始。例：`{"session_id":"net-01","since":42,"actions":[{"expect":["ready>"]}]}` 只等待，不发送。连续等待会消费同一批回显中前一个匹配之后的内容。匹配时去除常见 ANSI 转义、统一换行为 LF，保留缩进；`new_output` 仍返回原始增量。
+- 整批共用 `wait_ms`，设为 0 时只检查已有输出。等待不受 `quiet_ms` 影响；若末项是输入，则用剩余时间按静默规则观察。末项等待命中时 `stop_reason` 为 `expect`，`matched` 是命中的字符串。屏幕可能仍在渲染。
+- 含等待的批次返回 `completed_actions`（已完成动作数）。等待超时（`timeout`）或等待所需的历史丢失（`truncated`）会停止后续动作；例如上例第一次等待超时返回 `completed_actions: 1`，只发出了第一条命令。检查 `new_output` 并按 `revision` 续读，切勿重发已执行的动作。
+
+**避免命令回显提前触发 `expect`。** 终端可能在命令执行完之前就把输入原样显示出来，这也算新增输出。如果匹配串出现在命令行里，`expect` 可能立即命中并放行后续动作。请选择只会出现在目标输出中的字面串。
+
+例如，在支持 `printf` 的 Shell 中，`echo WinderShell_OK` 的命令回显就包含 `WinderShell_OK`。可以将标记拆成格式串和参数，让完整标记只在输出中出现：
+
+```json
+{"actions":[{"line":"printf 'WinderShell_%s\\n' OK"},{"expect":["WinderShell_OK"]}]}
+```
 
 如果设备的退格键表现不正确，在连接页「更多设置」里将「退格方式」从默认 `DEL` 改为 `BS` 后重新连接。该选项同时影响桌面键盘和 Agent 的 `Backspace` 动作，并随保存的会话保留。Agent 直接调用 `open` 时可传 `"backspace":"BS"`；省略时沿用匹配的 SSH 会话设置，否则用 `DEL`。
 

@@ -137,7 +137,7 @@ async function workspaceSmoke() {
     click('.copy-http-help')
     await wait('HTTP help copied', () => document.querySelector('.copy-http-help')?.textContent === '已复制')
     check(help.includes(`http://127.0.0.1:${access.port}/api/v1/help`) && !help.includes('Bearer') &&
-      ['GET /sessions','/interact','screen_pending','/release'].every(s => help.includes(s)), 'Wrong HTTP guide or unapplied port')
+      ['GET /sessions','/interact','expect','completed_actions','screen_pending','/release'].every(s => help.includes(s)), 'Wrong HTTP guide or unapplied port')
     check(!document.querySelector('.copy-with-token'), 'Local mode exposed token copy')
   } finally { Object.assign(bridge,{copyTerminalText}) }
   click('dialog h3 button')

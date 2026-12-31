@@ -196,6 +196,35 @@ func TestAgentAPI(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("device did not receive input")
 	}
+	var timed result
+	path := "/api/v1/sessions/" + opened.ID + "/interact"
+	call(http.MethodPost, path, `{"actions":[{"line":"check"},{"expect":["确认完成"]},{"expect":["never"]},{"line":"blocked"}],"wait_ms":300,"quiet_ms":1}`, http.StatusOK, &timed)
+	if timed.Stop != "timeout" || timed.Matched != "" || timed.Completed == nil || *timed.Completed != 2 || !strings.Contains(timed.Output, "确认完成") {
+		t.Fatalf("timeout: %+v", timed)
+	}
+	select {
+	case got := <-inputs:
+		if got != "check\r\n" {
+			t.Fatalf("unexpected input: %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing input before expect")
+	}
+	var observed result
+	call(http.MethodPost, path, fmt.Sprintf(`{"actions":[{"expect":["ready>"]}],"since":%d,"wait_ms":0}`, opened.Revision), http.StatusOK, &observed)
+	if observed.Stop != "expect" || observed.Matched != "ready>" {
+		t.Fatal(observed)
+	}
+	var stale result
+	call(http.MethodPost, path, `{"actions":[{"expect":["ready>"]},{"line":"blocked"}],"wait_ms":0}`, http.StatusOK, &stale)
+	if stale.Stop != "timeout" || stale.Completed == nil || *stale.Completed != 0 {
+		t.Fatal(stale)
+	}
+	select {
+	case got := <-inputs:
+		t.Fatalf("sent after timeout: %q", got)
+	case <-time.After(30 * time.Millisecond):
+	}
 	call(http.MethodPost, "/api/v1/sessions/"+opened.ID+"/release", "", http.StatusOK, &closed{})
 	call(http.MethodGet, "/api/v1/sessions/"+opened.ID+"?wait_ms=0", "", http.StatusNotFound, nil)
 	if _, err := b.Exchange(opened.ID, "manual", 0); err != nil {

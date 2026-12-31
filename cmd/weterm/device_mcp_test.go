@@ -527,6 +527,24 @@ func TestLiveHTTP(t *testing.T) {
 			autoSend := args{"session_id": opened.ID, "actions": []args{{"line": "status"}}, "wait_ms": 0}
 			call(other, "close", autoTarget, true, nil)
 			call(other, "interact", autoSend, true, nil)
+			var sequence result
+			call(a, "interact", args{"session_id": opened.ID, "wait_ms": 1500, "actions": []args{
+				{"line": "first"}, {"expect": []string{"ready>", "确认"}}, {"expect": []string{"完成\nready>"}},
+				{"line": "second"}, {"expect": []string{"missing", "ready>"}},
+			}}, false, &sequence)
+			if sequence.Stop != "expect" || sequence.Matched != "ready>" || sequence.Completed == nil || *sequence.Completed != 5 || strings.Count(sequence.Output, "确认完成") < 2 {
+				t.Fatalf("sequence: %+v", sequence)
+			}
+			for _, cmd := range []string{"first", "second"} {
+				select {
+				case got := <-inputs:
+					if strings.TrimRight(got, "\r\n") != cmd {
+						t.Fatalf("wrong step: %q", got)
+					}
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
+			}
 			call(a, "interact", autoSend, false, nil)
 			select {
 			case got := <-inputs:
@@ -607,6 +625,7 @@ func TestLiveHTTP(t *testing.T) {
 			call(a, "interact", read, true, nil)
 			control("offer")
 			for _, bad := range []args{
+				{"expect": []string{}}, {"expect": []string{""}}, {"line": "a", "expect": []string{"b"}},
 				{}, {"key": "Unknown"}, {"text": "x", "key": "Enter"},
 				{"line": "", "text": ""}, {"line": "x", "key": "Enter"},
 				{"text": "bad\nline"}, {"line": "bad\nline"}, {"line": "extra\r"},
