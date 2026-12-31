@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type MouseEve
 import { createRoot } from 'react-dom/client'
 import type { Terminal } from '@xterm/xterm'
 import {
-  Bot, ChevronRight, CircleAlert, Copy, CopyPlus, FileText, FolderSync, History, House, Keyboard, LoaderCircle, Monitor,
+  Bot, CircleAlert, Copy, CopyPlus, FileText, FolderSync, History, House, Keyboard, LoaderCircle, Monitor,
   PanelLeft, Plus, Zap, Search, Settings2, Star, TerminalSquare, X,
 } from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
@@ -340,7 +340,7 @@ function App() {
   const selectedProfile = meta[active]?.profile
   return <main className={`${ftpOpen ? 'with-ftp' : ''} ${collapsed ? 'compact' : ''}`}>
     <header>
-      <div className="brand"><span className="logo"><ChevronRight size={19}/><i/></span>WeTerm</div>
+      <div className="brand"><img className="logo" src="/windershell.svg" alt="" draggable={false}/>WinderShell</div>
       <button className="finder-button" disabled={!ready || connecting} onClick={() => setTool('search')}>
         <Search/>搜索会话或输入地址快速连接<kbd>{active ? 'Ctrl Shift K' : 'Ctrl K'}</kbd>
       </button>

@@ -33,7 +33,7 @@ func sshDestination(host string) (string, error) {
 }
 
 // Only Host blocks and their first matching HostName are used. Keep User,
-// Port and authentication under the control of the WeTerm connection form.
+// Port and authentication under the control of the WinderShell connection form.
 func lookupSSHHost(r io.Reader, host string) (string, error) {
 	scanner := bufio.NewScanner(r)
 	matched := false

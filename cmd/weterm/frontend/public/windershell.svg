@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="shell" x2="0.34" y2="1">
+      <stop stop-color="#35485a"/><stop offset=".5" stop-color="#192936"/><stop offset="1" stop-color="#0e1721"/>
+    </linearGradient>
+    <linearGradient id="mint" x1=".1" x2=".8" y2="1">
+      <stop stop-color="#b2ffde"/><stop offset=".55" stop-color="#5bf1c4"/><stop offset="1" stop-color="#22cea9"/>
+    </linearGradient>
+    <linearGradient id="fold" x2=".2" y2="1">
+      <stop stop-color="#0ba998"/><stop offset="1" stop-color="#66f6c7"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#8092a1"/><stop offset="1" stop-color="#2d4052"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="30" fill="#0a111b"/>
+  <rect x="4.8" y="4.8" width="118.4" height="115.4" rx="29.2" fill="url(#shell)" stroke="url(#edge)" stroke-width="1.6"/>
+  <path d="M16 33H34L44 72L58 41H73L81 69L95 29H113L89 94H72L64 66L51 94H34Z" fill="url(#mint)"/>
+  <path d="M34 94L58 41L64 66L51 94Z" fill="url(#fold)"/>
+  <path d="M58 41H73L81 69L72 94Z" fill="url(#mint)"/>
+  <path d="M72 94L95 29H113L89 94Z" fill="url(#fold)"/>
+  <rect x="95" y="82" width="19" height="12" rx="2.5" fill="#f1fbff"/>
+</svg>

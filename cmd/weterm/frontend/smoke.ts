@@ -103,6 +103,8 @@ async function presetSmoke() {
 
 async function workspaceSmoke() {
   await wait('start page', () => !!document.querySelector('.connection-form'))
+  check(document.title === 'WinderShell' && document.querySelector('.brand')?.textContent === document.title, 'App name mismatch')
+  await wait('header icon', () => !!document.querySelector<HTMLImageElement>('.brand img')?.naturalWidth)
   check((await bridge.tabs()).length === 0, 'Unexpected startup tabs')
   check(!document.querySelector('.control, article'), 'Terminal UI leaked into start page')
   await bridge.smokePreview('start')

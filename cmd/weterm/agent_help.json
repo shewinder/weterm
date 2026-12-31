@@ -1,5 +1,5 @@
 {
-  "name": "WeTerm HTTP API",
+  "name": "WinderShell HTTP API",
   "base_path": "/api/v1",
   "authentication": "Direct loopback (127.0.0.1): no authentication, even when remote access is enabled. LAN, VPN and forwarded connections in remote mode: Authorization: Bearer <token> on every request. Use a native HTTP client; no MCP handshake or cookies.",
   "quick_start": [

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"weterm.local/weterm/internal/appdata"
 	"weterm.local/weterm/internal/live"
 )
 
@@ -155,11 +156,11 @@ func (b *WeTermBridge) workspacePath() (string, error) {
 	if b.testWindow || b.smoke {
 		return "", nil
 	}
-	dir, err := os.UserConfigDir()
+	dir, err := appdata.Dir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "WeTerm", "workspace.json"), nil
+	return filepath.Join(dir, "workspace.json"), nil
 }
 
 // LoadWorkspace returns the saved workspace document, or an empty string when

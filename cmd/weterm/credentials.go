@@ -8,6 +8,7 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"weterm.local/weterm/internal/appdata"
 )
 
 var credentialID = regexp.MustCompile(`^[a-zA-Z0-9-]{1,80}$`)
@@ -16,11 +17,11 @@ func credentialPath(id string) (string, error) {
 	if !credentialID.MatchString(id) {
 		return "", errors.New("invalid credential id")
 	}
-	dir, err := os.UserConfigDir()
+	dir, err := appdata.Dir()
 	if err != nil {
 		return "", err
 	}
-	dir = filepath.Join(dir, "WeTerm", "credentials")
+	dir = filepath.Join(dir, "credentials")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}

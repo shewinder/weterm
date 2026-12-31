@@ -9,7 +9,13 @@ try {
     $frontend = Join-Path $PSScriptRoot 'cmd/weterm/frontend'
     $out = Join-Path $PSScriptRoot 'dist'
     New-Item -ItemType Directory -Force $out | Out-Null
-    $exe = [IO.Path]::GetFullPath((Join-Path $out 'WeTerm.exe'))
+    $exe = [IO.Path]::GetFullPath((Join-Path $out 'WinderShell.exe'))
+    $versionArgs = @()
+    if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -match '^v(\d+\.\d+\.\d+)$') {
+        $versionArgs = @('--file-version', $Matches[1], '--product-version', $Matches[1])
+    }
+    & $go tool go-winres make --in cmd/weterm/resources/winres.json --arch amd64 --out cmd/weterm/rsrc @versionArgs
+    CheckExit
     if (!(Test-Path (Join-Path $frontend 'dist/index.html'))) {
         New-Item -ItemType Directory -Force (Join-Path $frontend 'dist') | Out-Null
         Copy-Item (Join-Path $frontend 'index.html') (Join-Path $frontend 'dist/index.html')
@@ -33,7 +39,7 @@ try {
     try {
         & $go build -ldflags '-H=windowsgui' -o $staged ./cmd/weterm
         CheckExit
-        foreach ($app in (Get-Process -Name WeTerm -ErrorAction SilentlyContinue)) {
+        foreach ($app in (Get-Process -Name WinderShell -ErrorAction SilentlyContinue)) {
             if ($app.Path -and [IO.Path]::GetFullPath($app.Path) -eq $exe) {
                 Write-Host "Stopping $exe (PID $($app.Id))"
                 Stop-Process -InputObject $app -Force

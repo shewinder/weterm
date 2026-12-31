@@ -109,7 +109,7 @@ func bearerAuth(token string, next http.Handler) http.Handler {
 			return
 		}
 		if token == "" || len(headers) != 1 || subtle.ConstantTimeCompare([]byte(headers[0]), []byte("Bearer "+token)) != 1 {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="WeTerm"`)
+			w.Header().Set("WWW-Authenticate", `Bearer realm="WinderShell"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}

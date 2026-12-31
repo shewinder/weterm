@@ -191,7 +191,7 @@ export function FtpPanel({ active, visible, hide, onRunning }: Props) {
             if (dir) setDirectory(dir)
           })}>浏览…</button>
         </div>
-        <label><input type="checkbox" name="ftpAutoStart" checked={autoStart} onChange={e => setAutoStart(e.target.checked)}/> 打开 WeTerm 时启动 FTP</label>
+        <label><input type="checkbox" name="ftpAutoStart" checked={autoStart} onChange={e => setAutoStart(e.target.checked)}/> 打开 WinderShell 时启动 FTP</label>
         <div className="ftp-actions">
           <button type="button" onClick={() => run(async () => {
             await bridge.saveFTPSettings(settings)

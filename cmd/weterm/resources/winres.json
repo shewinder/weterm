@@ -1,0 +1,21 @@
+{
+  "RT_GROUP_ICON": {
+    "#1": { "0000": "windershell.ico" }
+  },
+  "RT_VERSION": {
+    "#1": {
+      "0409": {
+        "info": {
+          "0409": {
+            "FileDescription": "WinderShell",
+            "FileVersion": "dev",
+            "InternalName": "WinderShell",
+            "OriginalFilename": "WinderShell.exe",
+            "ProductName": "WinderShell",
+            "ProductVersion": "dev"
+          }
+        }
+      }
+    }
+  }
+}

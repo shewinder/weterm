@@ -5,4 +5,5 @@ node_modules/
 **/dist/
 /dist/
 *.exe
+/cmd/weterm/rsrc_windows_*.syso
 /prototype/

@@ -59,7 +59,7 @@ func (a *deviceAgent) resolveSSH(o *live.Options) error {
 		match = p
 	}
 	if match == nil {
-		return errors.New("no matching saved SSH profile; save the SSH account in WeTerm or provide username and password")
+		return errors.New("no matching saved SSH profile; save the SSH account in WinderShell or provide username and password")
 	}
 	password, err := loadCredential(match.ID)
 	if err != nil {

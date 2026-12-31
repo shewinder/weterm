@@ -293,7 +293,7 @@ func (d *driver) ClientConnected(cc server.ClientContext) (string, error) {
 	}
 	d.clients[cc.ID()] = cc
 	d.logLocked(peer(cc) + " 已连接")
-	return "WeTerm temporary file exchange", nil
+	return "WinderShell temporary file exchange", nil
 }
 func (d *driver) ClientDisconnected(cc server.ClientContext) {
 	d.mu.Lock()

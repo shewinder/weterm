@@ -21,6 +21,7 @@ import (
 	"golang.org/x/text/encoding/simplifiedchinese"
 	textunicode "golang.org/x/text/encoding/unicode"
 	"golang.org/x/text/transform"
+	"weterm.local/weterm/internal/appdata"
 )
 
 type Options struct {
@@ -87,11 +88,11 @@ func (e *HostKeyChangedError) Error() string {
 }
 
 func trustedHost(addr, actual, configured string, replace bool) error {
-	home, err := os.UserConfigDir()
+	dir, err := appdata.Dir()
 	if err != nil {
-		return nil
+		return err
 	}
-	path := filepath.Join(home, "WeTerm", "known_hosts.json")
+	path := filepath.Join(dir, "known_hosts.json")
 	hostTrustMu.Lock()
 	defer hostTrustMu.Unlock()
 	known := map[string]string{}

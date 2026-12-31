@@ -9,6 +9,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+
+	"weterm.local/weterm/internal/appdata"
 )
 
 const defaultMCPPort = 18765
@@ -27,11 +29,11 @@ func (b *WeTermBridge) mcpPreferencesPath() (string, error) {
 		if b.testWindow || b.smoke {
 			return "", nil
 		}
-		base, err := os.UserConfigDir()
+		var err error
+		dir, err = appdata.Dir()
 		if err != nil {
 			return "", err
 		}
-		dir = filepath.Join(base, "WeTerm")
 	}
 	return filepath.Join(dir, "mcp.json"), nil
 }
