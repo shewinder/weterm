@@ -86,9 +86,28 @@ func newDeviceHTTP(n *networkTabs, changed func()) (http.Handler, func()) {
 	}
 }
 
+// Only direct loopback connections qualify. Host and forwarding headers
+// cannot establish locality. Require a token for proxies and unknown peers.
+func directLoopback(r *http.Request) bool {
+	local, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+	if !ok || local == nil || !local.IP.IsLoopback() {
+		return false
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil || !net.ParseIP(host).IsLoopback() {
+		return false
+	}
+	return len(r.Header.Values("Forwarded")) == 0 && len(r.Header.Values("X-Forwarded-For")) == 0 && len(r.Header.Values("X-Real-IP")) == 0
+}
+
 func bearerAuth(token string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		headers := r.Header.Values("Authorization")
+		// Still validate explicit credentials, including revoked tokens.
+		if len(headers) == 0 && directLoopback(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if token == "" || len(headers) != 1 || subtle.ConstantTimeCompare([]byte(headers[0]), []byte("Bearer "+token)) != 1 {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="WeTerm"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -152,9 +171,6 @@ func (b *WeTermBridge) GetAgentAccess() AgentAccess {
 			if ip.To4() != nil && !ip.IsLoopback() && !ip.IsUnspecified() {
 				a.URLs = append(a.URLs, url(ip.String()))
 			}
-		}
-		if len(a.URLs) > 1 {
-			a.URLs = a.URLs[1:]
 		}
 	}
 	return a

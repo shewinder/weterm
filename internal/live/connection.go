@@ -66,6 +66,14 @@ func (t *Terminal) LocalIP() string {
 	return host
 }
 
+// RemoteIP uses the peer selected at dial time, including for SSH aliases.
+func (t *Terminal) RemoteIP() string {
+	if peer, ok := t.conn.RemoteAddr().(*net.TCPAddr); ok && len(peer.IP) > 0 {
+		return peer.IP.String()
+	}
+	return ""
+}
+
 var hostTrustMu sync.Mutex
 
 type HostKeyChangedError struct {

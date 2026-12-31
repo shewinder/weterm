@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type MouseEve
 import { createRoot } from 'react-dom/client'
 import type { Terminal } from '@xterm/xterm'
 import {
-  Bot, ChevronRight, CircleAlert, CopyPlus, FileText, FolderSync, History, House, Keyboard, LoaderCircle, Monitor,
+  Bot, ChevronRight, CircleAlert, Copy, CopyPlus, FileText, FolderSync, History, House, Keyboard, LoaderCircle, Monitor,
   PanelLeft, Plus, Zap, Search, Settings2, Star, TerminalSquare, X,
 } from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
@@ -18,7 +18,7 @@ import { addRecent, changeGroup, currentProfile, defaults, endpoint, label, load
 
 const TerminalPane = lazy(() => import('./TerminalPane'))
 const rail = [ ['sessions','会话管理',Monitor], ['favorites','我的收藏',Star], ['history','最近连接',History] ] as const
-const titles = { settings:'工作区设置', presets:'终端方案', shortcuts:'键盘快捷键', mcp:'MCP 客户端', search:'搜索或快速连接', delete:'删除已保存的会话' }
+const titles = { settings:'工作区设置', presets:'终端方案', shortcuts:'键盘快捷键', mcp:'MCP / HTTP API', search:'搜索或快速连接', delete:'删除已保存的会话' }
 
 function App() {
   const [peers, setPeers] = useState<string[]>([])
@@ -277,13 +277,17 @@ function App() {
     select(id)
     setTabMenu({id, x:Math.max(8,Math.min(e.clientX, window.innerWidth - 210)), y:Math.max(8,Math.min(e.clientY, window.innerHeight - 225))})
   }
-  function runTabMenu(action: 'duplicate' | 'log' | 'others' | 'right') {
+  function runTabMenu(action: 'duplicate' | 'copyIP' | 'log' | 'others' | 'right') {
     if (!tabMenu) return
     const index = ids.indexOf(tabMenu.id)
     const id = tabMenu.id
     setTabMenu(null)
     if (index < 0) return
     if (action === 'duplicate') { void duplicateTab(); return }
+    if (action === 'copyIP') {
+      void bridge.remoteIP(id).then(ip => bridge.copyTerminalText(ip)).catch(() => setError('复制设备 IP 失败'))
+      return
+    }
     if (action === 'log') { void bridge.openSessionLog(id).catch(e => setError(String(e))); return }
     void closeTabs(action === 'others' ? ids.filter(tabID => tabID !== id) : ids.slice(index + 1))
   }
@@ -344,8 +348,8 @@ function App() {
         <button className="ftp-toggle" aria-expanded={ftpOpen} data-running={ftpRunning} onClick={() => setFtpOpen(!ftpOpen)}>
           <FolderSync/>{ftpRunning ? 'FTP 运行中' : 'FTP 服务'}{ftpRunning && <i className="led"/>}
         </button>
-        <button className="mcp-tool" title="MCP 客户端" onClick={() => setTool('mcp')}>
-          <Bot/>MCP<i className={`led ${mcpReady ? '' : 'offline'}`}/>{peers.length || ''}
+        <button className="mcp-tool" title="MCP / HTTP API" onClick={() => setTool('mcp')}>
+          <Bot/>MCP / API<i className={`led ${mcpReady ? '' : 'offline'}`}/>{peers.length || ''}
         </button>
       </div>
     </header>
@@ -382,6 +386,7 @@ function App() {
       </div>
       {tabMenu && <div className="tab-context-menu" role="menu" aria-label="标签操作" style={{left:tabMenu.x,top:tabMenu.y}} onContextMenu={e => e.preventDefault()}>
         <button role="menuitem" disabled={busy || connecting || duplicating} onClick={() => runTabMenu('duplicate')}><CopyPlus/>复制标签</button>
+        <button role="menuitem" className="copy-device-ip" onClick={() => runTabMenu('copyIP')}><Copy/>复制设备 IP</button>
         <button role="menuitem" className="open-log" disabled={!tabs.find(t => t.id === tabMenu.id)?.logging} onClick={() => runTabMenu('log')}><FileText/>打开会话日志</button>
         <hr/>
         <button role="menuitem" disabled={busy || ids.length < 2} onClick={() => runTabMenu('others')}>关闭其他标签</button>

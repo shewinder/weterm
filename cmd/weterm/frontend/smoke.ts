@@ -128,8 +128,45 @@ async function workspaceSmoke() {
   await wait('MCP port validation', () => !!document.querySelector('#mcp-port:invalid') && !canApply())
   input(portField, access.port === 18765 ? '18766' : '18765')
   await wait('MCP port editable', canApply)
+  const {copyTerminalText} = bridge
+  let help = ''
+  Object.assign(bridge,{copyTerminalText:async (value:string) => { help=value }})
+  try {
+    click('.copy-http-help')
+    await wait('HTTP help copied', () => document.querySelector('.copy-http-help')?.textContent === '已复制')
+    check(help.includes(`http://127.0.0.1:${access.port}/api/v1/help`) && !help.includes('Bearer') &&
+      ['GET /sessions','/interact','screen_pending','/release'].every(s => help.includes(s)), 'Wrong HTTP guide or unapplied port')
+    check(!document.querySelector('.copy-with-token'), 'Local mode exposed token copy')
+  } finally { Object.assign(bridge,{copyTerminalText}) }
   click('dialog h3 button')
   await wait('MCP panel closed', () => !document.querySelector('dialog[open]'))
+  const {getAgentAccess,copyAgentGuideWithToken} = bridge
+  const remote = {...access,remote:true,urls:['http://192.0.2.10:18765/mcp','http://192.0.2.11:18765/mcp']}
+  let template = ''
+  help = ''
+  Object.assign(bridge, {
+    getAgentAccess: async () => remote,
+    copyTerminalText: async (value:string) => { help=value },
+    copyAgentGuideWithToken: async (value:string) => { template=value },
+  })
+  try {
+    click('.mcp-tool')
+    await wait('remote address selector', () => !!document.querySelector('select[aria-label="HTTP API 地址"]'))
+    check(!document.querySelector('.copy-with-token'), 'Loopback must not offer credential copy')
+    click('.copy-http-help')
+    await wait('remote mode local guide', () => document.querySelector('.copy-http-help')?.textContent === '已复制')
+    check(help.includes('127.0.0.1:') && help.includes('无需认证') && !help.includes('Bearer') && !template, 'Loopback guide requested a token')
+    choose('[aria-label="HTTP API 地址"]','http://192.0.2.11:18765/api/v1')
+    await wait('remote HTTP guide', () => !!document.querySelector('.copy-with-token:enabled'))
+    click('.copy-http-help')
+    await wait('remote guide without secret', () => document.querySelector('.copy-http-help')?.textContent === '已复制' && !!document.querySelector('.copy-with-token:enabled'))
+    check(!template && help.includes('Authorization: Bearer <token>') && help.includes('从安全配置读取令牌'), 'Unexpected credential copy')
+    click('.copy-with-token')
+    await wait('explicit token copy', () => document.querySelector('.copy-with-token')?.textContent === '已复制（含令牌）')
+    check(template.includes('http://192.0.2.11:18765/api/v1/help') && template.split('Authorization: Bearer <token>').length===2, 'Wrong token template')
+    click('dialog h3 button')
+    await wait('close remote fixture', () => !document.querySelector('dialog[open]'))
+  } finally { Object.assign(bridge,{getAgentAccess,copyTerminalText,copyAgentGuideWithToken}) }
   const main = document.querySelector('main')!
   main.style.width = '764px'
   const form = document.querySelector('.connection-form')!
@@ -570,7 +607,16 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   document.querySelector(tab(a))!.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true}))
   await wait('tab menu', () => !!document.querySelector('.tab-context-menu'))
   const items = [...document.querySelectorAll('.tab-context-menu [role=menuitem]')]
-  check(items.map(item => item.textContent).join('|') === '复制标签|打开会话日志|关闭其他标签|关闭右侧标签', 'Unexpected tab menu actions')
+  check(items.map(item => item.textContent).join('|') === '复制标签|复制设备 IP|打开会话日志|关闭其他标签|关闭右侧标签', 'Unexpected tab menu actions')
+  const {copyTerminalText} = bridge
+  let copiedIP = ''
+  Object.assign(bridge, {copyTerminalText: async (value:string) => { copiedIP = value }})
+  try {
+    click('.tab-context-menu .copy-device-ip')
+    await wait('copy only the connected device IP', () => copiedIP === '127.0.0.1' && !document.querySelector('.tab-context-menu'))
+  } finally { Object.assign(bridge,{copyTerminalText}) }
+  document.querySelector(tab(a))!.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true}))
+  await wait('reopen tab menu', () => !!document.querySelector('.tab-context-menu'))
   click('.tab-context-menu .open-log')
   await wait('open the tab text directly', () => logOpened===a && !document.querySelector('.tab-context-menu,dialog[open]'))
   check(rendered.includes('Loopback terminal'), 'Tab did not save rendered output')

@@ -245,6 +245,16 @@ func (b *WeTermBridge) ReconnectManual(ctx context.Context, id string) error {
 	return errors.New("标签已关闭")
 }
 
+// Look up the current transport, since reconnecting can change the peer IP.
+func (b *WeTermBridge) RemoteIP(id string) (string, error) {
+	if t := b.network.lookup(id); t != nil {
+		if ip := t.RemoteIP(); ip != "" {
+			return ip, nil
+		}
+	}
+	return "", errors.New("无法获取设备 IP")
+}
+
 func (b *WeTermBridge) ResizeManual(id string, cols, rows int) error {
 	if t := b.network.lookup(id); t != nil {
 		return t.Resize(cols, rows)

@@ -1,6 +1,7 @@
 import { WeTermBridge as agentBridge, type AgentAccess } from './adapter'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowRight, Search, X } from 'lucide-react'
+import { ArrowRight, Check, Copy, Search, X } from 'lucide-react'
+import { httpBases, httpHelp, needsAgentToken } from './httpHelp'
 import { endpoint, label, matches, parseTarget, type Preferences, type Profile } from './profiles'
 
 export type Tool = 'mcp' | 'settings' | 'presets' | 'shortcuts' | 'search' | 'delete'
@@ -43,6 +44,51 @@ export function Settings({ prefs, update, manage }: {prefs: Preferences; update:
     <button className="secondary" onClick={() => { setLogError(''); void agentBridge.openSessionLogDirectory().catch(e => setLogError(String(e))) }}>打开日志目录</button>
     {logError && <div role="alert">{logError}</div>}
     <label>开发模式 · 显示 IPC 调试信息<input type="checkbox" checked={prefs.debug} onChange={e => update({...prefs,debug:e.target.checked})}/></label>
+  </div>
+}
+
+function HTTPHelp({access,disabled}: {access:AgentAccess; disabled:boolean}) {
+  const bases = httpBases(access)
+  const [base,setBase] = useState(bases[0])
+  const needsToken = needsAgentToken(base)
+  const [copying,setCopying] = useState(false)
+  const [copied,setCopied] = useState<'plain' | 'token'>()
+  const [error,setError] = useState('')
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(undefined), 2000)
+    return () => window.clearTimeout(timer)
+  },[copied])
+  async function copy(mode: 'plain' | 'token') {
+    setCopying(true); setCopied(undefined); setError('')
+    try {
+      const guide = httpHelp(base,mode === 'token')
+      if (mode === 'token') await agentBridge.copyAgentGuideWithToken(guide)
+      else await agentBridge.copyTerminalText(guide)
+      setCopied(mode)
+    } catch { setError('复制失败，请检查服务状态后重试') }
+    finally { setCopying(false) }
+  }
+  return <div className="http-help">
+    <strong>HTTP API</strong>
+    <div className="http-copy-actions" aria-live="polite">
+      <button type="button" className="secondary copy-http-help" disabled={disabled || copying}
+        onClick={() => copy('plain')} title="仅复制 HTTP API 地址和说明，不含令牌">
+        {copied === 'plain' ? <><Check/>已复制</> : <><Copy/>复制给 AI</>}
+      </button>
+      {needsToken && <button type="button" className="secondary copy-with-token" disabled={disabled || copying}
+        onClick={() => copy('token')} title="将真实 Bearer 令牌和说明一起复制，仅粘贴给可信工具">
+        {copied === 'token' ? <><Check/>已复制（含令牌）</> : '复制（含令牌）'}
+      </button>}
+    </div>
+    {bases.length > 1
+      ? <select aria-label="HTTP API 地址" value={base} disabled={disabled || copying}
+          onChange={e => { setBase(e.target.value); setCopied(undefined); setError('') }}>
+          {bases.map(url => <option key={url} value={url}>{url}</option>)}
+        </select>
+      : <input aria-label="HTTP API 地址" readOnly value={base} onClick={e => e.currentTarget.select()}/>}
+    {access.remote && <small>{needsToken ? '该地址需要令牌，仅将含令牌的说明粘贴给可信工具。' : '本机回环地址无需令牌。远程工具请选择网卡地址。'}</small>}
+    {error && <div role="alert">{error}</div>}
   </div>
 }
 
@@ -96,8 +142,9 @@ export function AgentPanel({ ready, peers, onReady }: { ready: boolean; peers: s
         void apply(() => agentBridge.setRemoteAccess(remote))
       }}/></label>
       {access?.urls.map(url => <input aria-label="MCP 地址" key={url} readOnly value={url} onClick={e => e.currentTarget.select()}/>)}
+      {access?.ready && <HTTPHelp key={`${access.remote}:${access.port}:${access.urls.join()}`} access={access} disabled={busy}/>}
       {access?.ready && access.remote && <>
-        <small>所有 IPv4 网卡 · 明文 HTTP，仅限可信网络或 VPN</small>
+        <small>本机回环免认证，其他地址需令牌 · 仅限可信网络或 VPN（明文 HTTP）</small>
         <button disabled={busy} className="secondary" onClick={async () => {
           if (token) { setToken(''); return }
           try { setToken(await agentBridge.getAgentToken()) } catch (e) { setError(String(e)) }

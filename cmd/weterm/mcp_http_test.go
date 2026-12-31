@@ -63,7 +63,8 @@ func TestAgentAPIHelp(t *testing.T) {
 	if err := b.SetRemoteAccess(true); err != nil {
 		t.Fatal(err)
 	}
-	check("GET", "/api/v1", "", 401)
+	check("GET", "/api/v1", "", 200)
+	check("GET", "/api/v1/help", "", 200)
 	check("GET", "/api/v1/help", b.GetAgentToken(), 200)
 	if len(b.Tabs()) != 0 || len(b.Peers()) != 0 {
 		t.Fatal("help created a session")
@@ -92,6 +93,45 @@ func TestAgentAuth(t *testing.T) {
 			if w.Code != tc.want {
 				t.Fatal(method, w.Code, tc.want)
 			}
+		}
+	}
+}
+
+func TestRemoteAccessLoopbackPolicy(t *testing.T) {
+	h := agentHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }), true, "fixture")
+	for _, path := range []string{"/mcp", "/api/v1/help", "/api/v1/sessions"} {
+		for _, tc := range []struct {
+			name, peer, local, header, value string
+			want                             int
+		}{
+			{"local", "127.0.0.1:45123", "127.0.0.1", "", "", 204},
+			{"local invalid token", "127.0.0.1:45123", "127.0.0.1", "Authorization", "Bearer wrong", 401},
+			{"local origin", "127.0.0.1:45123", "127.0.0.1", "Origin", "http://example.test", 403},
+			{"local cross site", "127.0.0.1:45123", "127.0.0.1", "Sec-Fetch-Site", "cross-site", 403},
+			{"proxy", "127.0.0.1:45123", "127.0.0.1", "Forwarded", "for=192.0.2.9", 401},
+			{"nonlocal listener", "127.0.0.1:45123", "192.0.2.1", "", "", 401},
+			{"unknown listener", "127.0.0.1:45123", "", "", "", 401},
+			{"invalid peer", "invalid", "127.0.0.1", "", "", 401},
+			{"external peer", "192.0.2.9:45123", "127.0.0.1", "", "", 401},
+			{"remote", "192.0.2.9:45123", "192.0.2.1", "", "", 401},
+			{"spoofed header", "192.0.2.9:45123", "192.0.2.1", "X-Forwarded-For", "127.0.0.1", 401},
+			{"authorized remote", "192.0.2.9:45123", "192.0.2.1", "Authorization", "Bearer fixture", 204},
+		} {
+			t.Run(path+"/"+tc.name, func(t *testing.T) {
+				r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:18765"+path, nil)
+				r.RemoteAddr = tc.peer
+				if tc.local != "" {
+					r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP(tc.local), Port: 18765}))
+				}
+				if tc.header != "" {
+					r.Header.Set(tc.header, tc.value)
+				}
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				if w.Code != tc.want {
+					t.Fatalf("status %d, want %d", w.Code, tc.want)
+				}
+			})
 		}
 	}
 }
@@ -168,8 +208,8 @@ func TestAgentAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("auth status %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("local API status %d", resp.StatusCode)
 	}
 	req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/sessions", nil)
 	if err != nil {
@@ -305,13 +345,13 @@ func TestAgentPortStartupConflict(t *testing.T) {
 	if a := b.GetAgentAccess(); !a.Ready || !a.Remote || a.Port != free || a.Error != "" || b.GetAgentToken() != token {
 		t.Fatal(a)
 	}
-	resp, err := http.Get(b.GetAgentAccess().URLs[0])
+	resp, err := http.Get(strings.TrimSuffix(b.GetAgentAccess().URLs[0], "/mcp") + "/api/v1/help")
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatal("authentication missing after recovery")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatal("local help unavailable after recovery", resp.StatusCode)
 	}
 }
 
@@ -348,17 +388,10 @@ func TestAgentModes(t *testing.T) {
 	if len(token) < 40 {
 		t.Fatal("token length")
 	}
-	resp, err := http.Get(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != 401 {
-		t.Fatal(resp.StatusCode)
-	}
-	for i := 0; i < 2; i++ {
+	// Exercise a real loopback MCP handshake both with and without a token.
+	for _, transport := range []http.RoundTripper{http.DefaultTransport, agentTransport(token)} {
 		c := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-		ss, err := c.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: url, HTTPClient: &http.Client{Transport: agentTransport(token)}, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
+		ss, err := c.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: url, HTTPClient: &http.Client{Transport: transport}, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

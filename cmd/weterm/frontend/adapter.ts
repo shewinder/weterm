@@ -144,6 +144,8 @@ export const WeTermBridge = {
   closeSession: bind<[string], void>("WeTermBridge.CloseSession", (id: string) => [id]),
   connectManual: bind<[Options], string>("WeTermBridge.ConnectManual", (o: Options) => [o]),
   control: bind<[string, string, string], void>("WeTermBridge.Control", (id: string, op: string, peer: string) => [id, op, peer]),
+  /** Only the explicit credential-bearing copy action fills in the placeholder. */
+  copyAgentGuideWithToken: bind<[string], void>("WeTermBridge.CopyAgentGuideWithToken", (guide: string) => [guide]),
   copyFTPPassword: bind<[], void>("WeTermBridge.CopyFTPPassword", () => []),
   copyTerminalText: bind<[string], void>("WeTermBridge.CopyTerminalText", (text: string) => [text]),
   deleteCredential: bind<[string], void>("WeTermBridge.DeleteCredential", (id: string) => [id]),
@@ -183,6 +185,8 @@ export const WeTermBridge = {
    * keeps old readers, grants and screen revisions separate from the new stream.
    */
   reconnectManual: bind<[string], void>("WeTermBridge.ReconnectManual", (id: string) => [id]),
+  /** Look up the current transport, since reconnecting can change the peer IP. */
+  remoteIP: bind<[string], string>("WeTermBridge.RemoteIP", (id: string) => [id]),
   report: bind<[string], void>("WeTermBridge.Report", (result: string) => [result]),
   resetAgentToken: bind<[], void>("WeTermBridge.ResetAgentToken", () => []),
   resizeManual: bind<[string, number, number], void>("WeTermBridge.ResizeManual", (id: string, cols: number, rows: number) => [id, cols, rows]),

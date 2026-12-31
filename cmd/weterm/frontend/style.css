@@ -286,3 +286,9 @@ dialog p { margin:12px 0; font-size:13px; color:var(--muted); line-height:1.8; o
 .agent-access label { display:flex; align-items:center; justify-content:space-between; cursor:pointer; }
 .agent-access input[readonly] { width:100%; font:12px var(--mono); }
 .agent-access small { color:var(--muted); }
+.http-help { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px; padding-top:10px; border-top:1px solid var(--line); }
+.http-copy-actions { display:flex; gap:6px; }
+.http-copy-actions button { height:30px; padding:0 10px; }
+.http-help .copy-http-help { min-width:104px; color:var(--accent); }
+.http-help :is(input,select,small,[role=alert]) { grid-column:1/-1; }
+.http-help select { font:12px var(--mono); }

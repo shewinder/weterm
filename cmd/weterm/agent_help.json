@@ -1,7 +1,7 @@
 {
   "name": "WeTerm HTTP API",
   "base_path": "/api/v1",
-  "authentication": "Local-only mode: none. Remote mode: Authorization: Bearer <token> on every request. Use a native HTTP client; no MCP handshake or cookies.",
+  "authentication": "Direct loopback (127.0.0.1): no authentication, even when remote access is enabled. LAN, VPN and forwarded connections in remote mode: Authorization: Bearer <token> on every request. Use a native HTTP client; no MCP handshake or cookies.",
   "quick_start": [
     "GET /api/v1/sessions first. Select the intended device by host, protocol and port. Replace {id} with sessions[].id. If ambiguous, ask the user.",
     "For a new connection only, POST /api/v1/sessions and use the returned session_id. Each POST creates another tab.",
