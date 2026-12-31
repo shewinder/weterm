@@ -2,7 +2,7 @@
 
 Windows x64、WebView2。双击 `dist/WinderShell.exe` 运行，不需要安装开发工具。默认进入「开始」页，可直接填写地址连接 Telnet/SSH。右上角「FTP 服务」用于临时文件交换，MCP 支持 Agent 直接建立 SSH / Telnet 连接，也能接管桌面委托的已有标签。FTP 默认关闭，终端不执行本机命令。
 
-新安装的数据目录为 `%APPDATA%\WinderShell`。从 WeTerm 升级时，如果只有 `%APPDATA%\WeTerm`，程序会继续使用原目录，以下数据路径也以原目录为准。无需迁移会话、密码或日志。
+数据目录为 `%APPDATA%\WinderShell`。
 
 ## 使用工作区
 
