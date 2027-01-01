@@ -48,12 +48,14 @@ if (files.length === 1) term.exec("dir " + files[0][1]);
 else term.message("未找到唯一的配置文件");
 ```
 
+- `term.log("当前视图", term.currentLine())`、`term.warn("检查提示符")`、`term.error("未找到设备")` 在当前标签的底部面板打印信息、警告、错误。支持多个参数，数组和对象按 JSON 显示。打印不等待确认，`term.error()` 不终止脚本；需要终止请用 `throw Error(...)`。`term.message()` 仍是阻塞弹窗。
+- 每次运行首次打印时展开面板；点「脚本输出」折叠或展开，拖动上边缘调整高度。可复制、清空，切换标签不串台。输出只在内存中保留到关闭标签，不发送给设备、不写入会话日志。单条超过 16 KiB 截断，每标签最多保留最近 500 条、约 256K 个 UTF-16 码元，高频输出优先保留新记录。请勿打印密码等敏感信息。
 - `term.screen()` 返回当前连接已渲染的终端画面（以 LF 分行，不含滚动历史），`term.currentLine()` 返回光标所在的整行，保留缩进及已输入的文字。两者不发送按键，不消费 `wait` 的输出；最多等 2 秒同步**已收到**的回显，超时中止。它们不等待未来输出，发送后请先用 `exec` 或 `wait` 等到目标提示符。
 - `term.exec(line, timeoutMs = 10000, endText = "")` 发送单行并回车，返回从发送时起的新回显（含命令回显及结束标记，移除常见 ANSI 转义、统一为 LF）。默认根据末行 `<设备>`、`[设备]`、`#`、`$`、`>` 等提示符和 100 毫秒静默判断结束，并非设备执行成功的保证。特殊提示符可传入确切结束文本。注意避免匹配命令自身的回显。
 - `term.send(text)` 不自动回车，`term.sendLine(line)` 自动回车，均不等待。`term.wait(text, timeoutMs = 10000)` 从最近一次发送或等待结束处起，返回直到指定文本首次出现的回显；同批剩余内容可继续等待。`exec` 和 `sendLine` 拒绝换行及控制字符。
 - `term.sleep(ms)` 延时；`term.input(title)` 返回单行输入；`term.confirm(text)` 返回布尔值；`term.message(text)` 显示消息。`term.host`、`term.port`、`term.username`、`term.localIP`、`term.ftpIP`、`term.ftpPort`、`term.ftpUser` 对应上述连接和 FTP 信息（FTP 未启动时相关属性为 `undefined`）。
 - 单次运行绑定点击时的连接，切换标签不会改变目标。已委托、已断开的连接不可执行。执行期间锁定该连接的手动输入和委托，可点「停止」；停止不会撤回已发出的命令。断开、超时或回显被截断会终止运行。
-- 脚本由同一 EXE 的独立子进程执行，不提供 WebView、Node.js、文件或系统命令接口。单次运行最长 120 秒，脚本进程内存上限 256 MiB，最多 1000 次终端 API 调用，累计发送不超过 1 MiB。
+- 脚本由同一 EXE 的独立子进程执行，不提供 WebView、Node.js、文件或系统命令接口。单次运行最长 120 秒，脚本进程内存上限 256 MiB，最多 1000 次终端 API 调用（不含上述三种打印），累计发送不超过 1 MiB。
 
 ### JavaScript 公共脚本
 

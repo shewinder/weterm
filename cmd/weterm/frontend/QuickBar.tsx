@@ -72,6 +72,7 @@ function Editor({initial,close,save}: {initial:QuickCommand; close:()=>void; sav
         {!js && <label>行间延时 <input type="number" min={0} max={10000} value={q.delay} onChange={e => set({...q,delay:Number(e.target.value)})}/> ms</label>}
       </div>
       {js && <details><summary>终端 API · 同步执行</summary>
+        <p>term.log("当前视图", term.currentLine()) 非阻塞打印；term.warn() 警告，term.error() 错误。支持多个参数、对象和数组，不会中止脚本。</p>
         <p>term.screen() 读取当前屏幕，term.currentLine() 读取光标所在行。用 <code>import * as hw from './huawei.js'</code> 引用可信脚本（设置 → 打开 JS 脚本目录）。</p>
         <p>term.exec(命令, 超时毫秒, 结束文本) 返回新回显，默认等常见提示符，超时默认 10 秒。交互命令请用 sendLine 配合 wait。</p>
         <code>term.send(text) · term.sendLine(text) · term.wait(text, ms) · term.sleep(ms) · term.input(title) · term.confirm(text) · term.message(text)</code>

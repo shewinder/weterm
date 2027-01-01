@@ -162,6 +162,13 @@ func (b *WeTermBridge) RunQuick(ctx context.Context, id, token string, q QuickCo
 	}
 	if err == nil && yes == "true" {
 		if q.Kind == "js" {
+			if win := mygo.CallerWindow(ctx); win != nil {
+				logs := &quickLogBuffer{emit: func(lines []QuickLogLine) {
+					_ = quickOutput.Emit(win, QuickOutput{ID: id, Token: token, Name: q.Name, Lines: lines})
+				}}
+				s.print = logs.append
+				defer logs.flush()
+			}
 			err = s.script(q.Body, vars)
 		} else {
 			err = s.plain(q, vars)
@@ -180,6 +187,7 @@ func (b *WeTermBridge) RunQuick(ctx context.Context, id, token string, q QuickCo
 }
 
 type quickSession struct {
+	print   func(level, text string)
 	view    func(bool) (string, error)
 	ctx     context.Context
 	t       *live.Terminal

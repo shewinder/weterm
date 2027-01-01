@@ -79,6 +79,19 @@ export interface QuickCommand {
   delay: number;
 }
 
+export interface QuickLogLine {
+  level: string;
+  text: string;
+  time: string;
+}
+
+export interface QuickOutput {
+  id: string;
+  token: string;
+  name: string;
+  lines: QuickLogLine[];
+}
+
 export interface QuickPrompt {
   token: string;
   seq: number;
@@ -239,4 +252,5 @@ export const events = {
   outputReady: event<string>("output-ready"),
   tabsChanged: event<boolean>("tabs-changed"),
   quickPrompt: event<QuickPrompt>("quick-prompt"),
+  quickOutput: event<QuickOutput>("quick-output"),
 } as const;

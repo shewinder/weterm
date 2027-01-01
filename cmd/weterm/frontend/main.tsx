@@ -10,6 +10,7 @@ import './style.css'
 import { events, WeTermBridge as bridge, type Tab } from './adapter'
 import { FtpPanel } from './FtpPanel'
 import { QuickBar } from './QuickBar'
+import { ScriptOutput } from './ScriptOutput'
 import { Connect } from './Connect'
 import { Sidebar, TabLabel, copyTabMeta, type Side, type TabMeta } from './Sidebar'
 import { AgentPanel, Dialog, Finder, Settings, shortcuts, type Tool } from './Tools'
@@ -418,6 +419,7 @@ function App() {
             terminals={terminals} markUnread={markUnread} debug={prefs.debug} font={prefs.font} rightClickMenu={prefs.rightClickMenu} markOffline={markOffline} offline={meta[id]?.offline}/>)}
         </Suspense>
       </div>
+      <ScriptOutput active={active} ids={ids}/>
       <QuickBar active={active} hidden={prefs.hideCommands} commands={library.commands}
         locked={!current || busy || !!meta[active]?.offline || current.managed || current.offered || current.paused}
         targetName={selectedProfile ? endpoint(selectedProfile) : active} running={setQuickTarget} report={setError}

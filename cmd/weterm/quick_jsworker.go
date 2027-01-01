@@ -63,7 +63,8 @@ func (s *quickSession) script(body string, vars map[string]string) error {
 	}
 	scan := bufio.NewScanner(out)
 	scan.Buffer(nil, 512<<10)
-	for count := 0; scan.Scan(); count++ {
+	count := 0
+	for scan.Scan() {
 		if err = s.ctx.Err(); err != nil {
 			return err
 		}
@@ -77,9 +78,17 @@ func (s *quickSession) script(body string, vars map[string]string) error {
 			}
 			return nil
 		}
+		// Logs are one-way. Never queue a reply for the next terminal call.
+		if call.isLog() {
+			if s.print != nil {
+				s.print(call.Op, call.Text)
+			}
+			continue
+		}
 		if count >= 1000 {
 			return errors.New("脚本操作超过 1000 次")
 		}
+		count++
 		result, err := s.invoke(call)
 		if err != nil {
 			return err
@@ -155,7 +164,13 @@ func runQuickWorker() {
 	}
 	err := evaluateQuick(src, func(call quickCall) string {
 		var result string
-		if enc.Encode(call) != nil || dec.Decode(&result) != nil {
+		if enc.Encode(call) != nil {
+			os.Exit(1)
+		}
+		if call.isLog() {
+			return ""
+		}
+		if dec.Decode(&result) != nil {
 			os.Exit(1)
 		}
 		return result
@@ -175,6 +190,13 @@ func evaluateQuick(src quickSource, dispatch func(quickCall) string) error {
 	vm.SetParserOptions(parser.WithDisableSourceMaps)
 	vm.SetMaxCallStackSize(512)
 	term := vm.NewObject()
+	stringify, _ := goja.AssertFunction(vm.Get("JSON").ToObject(vm).Get("stringify"))
+	for _, level := range []string{"log", "warn", "error"} {
+		_ = term.Set(level, func(args goja.FunctionCall) goja.Value {
+			dispatch(quickCall{Op: level, Text: quickLogText(stringify, args.Arguments)})
+			return goja.Undefined()
+		})
+	}
 	for prop, key := range map[string]string{"host": "host", "username": "username", "localIP": "local_ip", "ftpIP": "ftp_ip", "ftpUser": "ftp_user", "port": "port", "ftpPort": "ftp_port"} {
 		value, ok := src.Vars[key]
 		if !ok {

@@ -496,12 +496,32 @@ async function quickSmoke(id:string, term:Terminal) {
   input('.quick-prompt input','456')
   click('.quick-prompt .primary')
   await wait('expanded command',async () => (await bridge.smokeScreen(id)).screen.includes('test-456-127.0.0.1') && exists('.quick-buttons:not([hidden]) .quick-add'))
-  await create('解析',`const out=term.exec("item=123",2000,"123"); term.sleep(300); if (!term.screen().includes("item=123") || typeof term.currentLine() !== "string") throw Error("screen"); term.sendLine("parsed-"+out.split("=")[1]);`,true)
+  await create('解析',`const out=term.exec("item=123",2000,"123"); term.log("测试输出", {count:2}); term.warn([1,2]); term.error("仅打印"); term.sleep(300); if (!term.screen().includes("item=123") || typeof term.currentLine() !== "string") throw Error("screen"); term.sendLine("parsed-"+out.split("=")[1]);`,true)
   click('.quick-item:last-child')
   await wait('JS returned output',async () => (await bridge.smokeScreen(id)).screen.includes('parsed-123') && !term.options.disableStdin && exists('.quick-buttons:not([hidden]) .quick-add'))
-  await create('等待','term.sleep(9000)',true)
+  await wait('nonblocking script output',()=>exists('.script-row[data-level=error]') && exists('.script-row[data-level=warn]') && !!document.querySelector('.script-lines')?.textContent?.includes('测试输出 {"count":2}'))
+  check(!(await bridge.smokeScreen(id)).screen.includes('测试输出'),'Script output entered terminal')
+  const originalCopy=bridge.copyTerminalText
+  let copied=''
+  try {
+    Object.assign(bridge,{copyTerminalText:async (value:string)=>{copied=value}})
+    click('.script-copy')
+    await wait('output copied',()=>copied.includes('[error] 仅打印') && copied.includes('[warn] [1,2]'))
+  } finally { Object.assign(bridge,{copyTerminalText:originalCopy}) }
+  click('.script-toggle')
+  await wait('script output collapsed',()=>!exists('.script-lines'))
+  click('.script-toggle')
+  await wait('script output reopened',()=>exists('.script-lines'))
+  click('.script-clear')
+  await wait('script output cleared',()=>exists('.script-clear:disabled'))
+  click('.script-toggle')
+  await create('等待','term.log(1); term.sleep(400); term.log(2); term.sleep(9000)',true)
   click('.quick-item:last-child')
   await wait('quick exclusive', () => exists('.quick-stop') && !!term.options.disableStdin && exists('[data-action=offer]:disabled'))
+  await wait('auto expand on next run',()=>exists('.script-lines .script-row'))
+  click('.script-toggle')
+  await wait('still collapsed after second batch',()=>!exists('.script-lines') && document.querySelector('.script-toolbar small')?.textContent==='2 条')
+  click('.script-clear')
   click('.quick-stop')
   await wait('quick stopped', () => exists('.quick-buttons:not([hidden]) .quick-add') && !term.options.disableStdin && term.textarea===document.activeElement)
   document.querySelector('.quick-item:last-child')!.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))
@@ -669,8 +689,18 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   await screen(b, 'script started on duplicate', v => v.screen.includes('item=123') && !!document.querySelector('.quick-stop'))
   click(tab(a))
   await screen(b, 'script stayed on duplicate', v => active(a) && focused(a) && v.screen.includes('parsed-123') && !document.querySelector('.quick-stop'))
+  check(!!document.querySelector('.script-clear:disabled') && !document.querySelector('.script-lines'), 'Output leaked across tabs')
+  const collapsedRows=terminals.get(b)!.rows
   click(tab(b))
   await wait('return after script', () => active(b) && focused(b))
+  await wait('background log stayed on duplicate',()=>!!document.querySelector('.script-lines')?.textContent?.includes('仅打印'))
+  await wait('expanded pane layout',()=>terminals.get(b)!.rows<collapsedRows)
+  const expandedRows=terminals.get(b)!.rows
+  click('.script-clear')
+  click('.script-toggle')
+  // The panel changes the PTY size. Compare background activity only after
+  // xterm has fit the restored area and the new screen has been published.
+  await screen(b,'terminal refit after collapsing output',v=>v.rows>expandedRows && v.rows===terminals.get(b)!.rows)
   const before = await bridge.smokeScreen(b)
   const c = await duplicate(false)
   click(tab(b))
