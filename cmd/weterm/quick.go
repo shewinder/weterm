@@ -101,7 +101,7 @@ func (b *WeTermBridge) RunQuick(ctx context.Context, id, token string, q QuickCo
 		n.mu.Unlock()
 		return errors.New("会话已断开")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	ctx, cancel := context.WithCancel(ctx)
 	run := &quickRun{token: token, cancel: cancel}
 	c.quick = run
 	c.writing = true
@@ -181,7 +181,7 @@ func (b *WeTermBridge) RunQuick(ctx context.Context, id, token string, q QuickCo
 		return errors.New("快捷命令已中止：连接断开")
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return errors.New("快捷命令超过 120 秒，已停止")
+		return ctx.Err()
 	}
 	return nil // user stopped the run
 }
@@ -194,7 +194,6 @@ type quickSession struct {
 	cursor  int
 	pending string
 	ask     func(string, string) (string, error)
-	sent    int
 }
 
 func singleLine(s string) bool {
@@ -274,9 +273,8 @@ func (s *quickSession) send(text string) error {
 	if err := s.ctx.Err(); err != nil {
 		return err
 	}
-	s.sent += len(text)
-	if s.sent > 1<<20 || len(text) > 65536 {
-		return errors.New("快捷命令发送量超限")
+	if len(text) > 65536 {
+		return errors.New("单次发送不能超过 65536 字节")
 	}
 	rev, offline := s.t.Position()
 	if offline {
@@ -319,51 +317,16 @@ func cleanOutput(raw string) string {
 	return string(buf)
 }
 func (s *quickSession) wait(marker string, ms int) (string, error) {
-	timer := time.NewTimer(time.Duration(ms) * time.Millisecond)
-	defer timer.Stop()
-	poll := time.NewTicker(25 * time.Millisecond)
-	defer poll.Stop()
-	var raw strings.Builder
-	raw.WriteString(s.pending)
-	s.pending = ""
-	var changed time.Time
-	var text string
-	for {
-		if err := s.ctx.Err(); err != nil {
-			return "", err
-		}
-		d, err := s.t.Exchange("", s.cursor)
-		if err != nil {
-			return "", err
-		}
-		if d.Offline {
-			return "", errors.New("会话已断开")
-		}
-		if d.Truncated || raw.Len()+len(d.Output) > 1<<20 {
-			return "", errors.New("回显过长或被截断，已停止")
-		}
-		s.cursor = d.Revision
-		if d.Output != "" || changed.IsZero() {
-			changed = time.Now()
-			raw.WriteString(d.Output)
-			text = cleanOutput(raw.String())
-			if marker != "" {
-				if i := strings.Index(text, marker); i >= 0 {
-					end := i + len(marker)
-					s.pending = text[end:]
-					return text[:end], nil
-				}
-			}
-		}
-		if marker == "" && time.Since(changed) >= 100*time.Millisecond && cliPrompt.MatchString(text) {
-			return text, nil
-		}
-		select {
-		case <-s.ctx.Done():
-			return "", s.ctx.Err()
-		case <-timer.C:
-			return "", errors.New("等待设备回显超时，已停止")
-		case <-poll.C:
-		}
+	var markers []string
+	if marker != "" {
+		markers = []string{marker}
 	}
+	r, err := s.waitFor(markers, ms)
+	if err != nil {
+		return "", err
+	}
+	if r.TimedOut {
+		return "", errors.New("等待设备回显超时，已停止")
+	}
+	return r.Output, nil
 }

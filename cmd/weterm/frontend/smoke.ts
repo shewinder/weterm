@@ -496,7 +496,7 @@ async function quickSmoke(id:string, term:Terminal) {
   input('.quick-prompt input','456')
   click('.quick-prompt .primary')
   await wait('expanded command',async () => (await bridge.smokeScreen(id)).screen.includes('test-456-127.0.0.1') && exists('.quick-buttons:not([hidden]) .quick-add'))
-  await create('解析',`const out=term.exec("item=123",2000,"123"); term.log("测试输出", {count:2}); term.warn([1,2]); term.error("仅打印"); term.sleep(300); if (!term.screen().includes("item=123") || typeof term.currentLine() !== "string") throw Error("screen"); term.sendLine("parsed-"+out.split("=")[1]);`,true)
+  await create('解析',`term.sendLine("item=123"); const r=term.expect(["missing","123"],2000); if (r.timedOut || r.index!==1 || r.matched!=="123") throw Error("expect"); const out=r.output; term.log("测试输出", {count:2}); term.warn([1,2]); term.error("仅打印"); term.sleep(300); if (!term.screen().includes("item=123") || typeof term.currentLine() !== "string") throw Error("screen"); term.sendLine("parsed-"+out.split("=")[1]);`,true)
   click('.quick-item:last-child')
   await wait('JS returned output',async () => (await bridge.smokeScreen(id)).screen.includes('parsed-123') && !term.options.disableStdin && exists('.quick-buttons:not([hidden]) .quick-add'))
   await wait('nonblocking script output',()=>exists('.script-row[data-level=error]') && exists('.script-row[data-level=warn]') && !!document.querySelector('.script-lines')?.textContent?.includes('测试输出 {"count":2}'))
@@ -683,12 +683,30 @@ export async function runSmoke(terminals: Map<string, Terminal>) {
   await reconnectSmoke(b,terminals)
   check(rendered.includes('resumed-button') && !rendered.includes('old-stream-button'), 'Reconnect logged the scrollback twice')
   Object.assign(bridge,{saveSessionLog})
+  // Exercise two real workers, each waiting indefinitely on its own loopback tab.
+  const runQuick=bridge.runQuick
+  Object.assign(bridge,{runQuick:(id:string,token:string,q:Parameters<typeof runQuick>[2])=>
+    runQuick(id,token,{...q,kind:'js',confirm:false,body:`term.expect(['__never__'], Infinity)`})})
+  try {
+    click('.quick-item:last-child')
+    await wait('first parallel run',()=>!!document.querySelector('.quick-stop') && !!terminals.get(b)?.options.disableStdin)
+    click(tab(a))
+    await wait('independent command bar',()=>active(a) && !document.querySelector('.quick-stop') && !!document.querySelector('.quick-item:last-child'))
+    click('.quick-item:last-child')
+    await wait('both parallel runs',()=>!!document.querySelector('.quick-stop') && !!first.options.disableStdin && !!terminals.get(b)?.options.disableStdin)
+    click('.quick-stop')
+    await wait('only foreground stopped',()=>!document.querySelector('.quick-stop') && !first.options.disableStdin && !!terminals.get(b)?.options.disableStdin)
+    click(tab(b))
+    await wait('background run still active',()=>active(b) && !!document.querySelector('.quick-stop'))
+    click('.quick-stop')
+    await wait('stop background run',()=>!document.querySelector('.quick-stop') && !terminals.get(b)?.options.disableStdin)
+  } finally { Object.assign(bridge,{runQuick}) }
   terminals.get(b)!.input('isolated\r')
   await screen(b, 'independent input', v => v.screen.includes('isolated'))
   click('.quick-item:last-child')
   await screen(b, 'script started on duplicate', v => v.screen.includes('item=123') && !!document.querySelector('.quick-stop'))
   click(tab(a))
-  await screen(b, 'script stayed on duplicate', v => active(a) && focused(a) && v.screen.includes('parsed-123') && !document.querySelector('.quick-stop'))
+  await screen(b, 'script stayed on duplicate', v => active(a) && focused(a) && v.screen.includes('parsed-123') && !terminals.get(b)?.options.disableStdin && !document.querySelector('.quick-stop'))
   check(!!document.querySelector('.script-clear:disabled') && !document.querySelector('.script-lines'), 'Output leaked across tabs')
   const collapsedRows=terminals.get(b)!.rows
   click(tab(b))

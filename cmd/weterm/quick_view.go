@@ -31,6 +31,9 @@ func (b *WeTermBridge) OpenScriptDir() error {
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
+	if err = installQuickTypes(dir); err != nil {
+		return err
+	}
 	return mygo.Shell.OpenPath(dir)
 }
 

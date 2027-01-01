@@ -41,7 +41,15 @@ function App() {
   const [unread, setUnread] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(true)
   const [connecting, setConnecting] = useState(false)
-  const [quickTarget, setQuickTarget] = useState('')
+  const [quickRuns, setQuickRuns] = useState<Set<string>>(() => new Set())
+  function setQuickRunning(id:string, running:boolean) {
+    setQuickRuns(old => {
+      const next = new Set(old)
+      if (running) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
   const [duplicating, setDuplicating] = useState(false)
   const [tabMenu, setTabMenu] = useState<{id:string; x:number; y:number} | null>(null)
   const [error, setError] = useState('')
@@ -374,7 +382,7 @@ function App() {
           <div className="tab" data-active={!active}><button ref={!active ? activeTab : null} className="home-tab" onClick={() => select('')}><House/>开始</button></div>
           {tabs.map(({id,managed}) => <div key={id} className="tab" data-active={active === id} onContextMenu={e => openTabMenu(e,id)}>
             <button ref={active === id ? activeTab : null} disabled={busy} title={meta[id]?.profile ? endpoint(meta[id].profile!) : id} data-tab={id}
-              onClick={() => select(id)}>{managed ? <Bot/> : <TerminalSquare/>}<TabLabel id={id} meta={meta[id]}/>{unread.has(id) && <i className="dot"/>}</button>
+              onClick={() => select(id)}>{quickRuns.has(id) ? <span title="快捷命令运行中"><Zap/></span> : managed ? <Bot/> : <TerminalSquare/>}<TabLabel id={id} meta={meta[id]}/>{unread.has(id) && <i className="dot"/>}</button>
             <button className="close" aria-label={`关闭 ${id}`} disabled={busy} data-close={id} onClick={() => closeTab(id)}><X/></button>
           </div>)}
         </div>
@@ -406,7 +414,7 @@ function App() {
             <option value="">任意客户端</option>
             {peers.map(name => <option key={name} value={name}>{name}</option>)}
           </select>}
-          <button disabled={busy || quickTarget === active} data-action="offer" title="共享当前屏幕和后续输出，允许接管的客户端直接输入" onClick={() => control('offer')}>完全托管</button>
+          <button disabled={busy || quickRuns.has(active)} data-action="offer" title="共享当前屏幕和后续输出，允许接管的客户端直接输入" onClick={() => control('offer')}>完全托管</button>
         </>}
       </div>}
       {error && <div role="alert"><CircleAlert/>{error}<button title="关闭提示" onClick={() => setError('')}><X/></button></div>}
@@ -415,15 +423,18 @@ function App() {
           groups={library.groups} terminalProfiles={terminalProfiles} managePresets={() => setTool('presets')}
           pick={pick} quick={quick} connect={connect} save={saveForm}/>}
         <Suspense fallback={<small>正在加载终端…</small>}>
-          {tabs.map(({id, managed, paused, offered, logging}) => <TerminalPane logging={logging} running={quickTarget === id} paused={paused} offered={offered} key={id} id={id} active={id === active} managed={managed}
+          {tabs.map(({id, managed, paused, offered, logging}) => <TerminalPane logging={logging} running={quickRuns.has(id)} paused={paused} offered={offered} key={id} id={id} active={id === active} managed={managed}
             terminals={terminals} markUnread={markUnread} debug={prefs.debug} font={prefs.font} rightClickMenu={prefs.rightClickMenu} markOffline={markOffline} offline={meta[id]?.offline}/>)}
         </Suspense>
       </div>
       <ScriptOutput active={active} ids={ids}/>
-      <QuickBar active={active} hidden={prefs.hideCommands} commands={library.commands}
-        locked={!current || busy || !!meta[active]?.offline || current.managed || current.offered || current.paused}
-        targetName={selectedProfile ? endpoint(selectedProfile) : active} running={setQuickTarget} report={setError}
-        save={edit => store(lib => ({...lib,commands:edit(lib.commands)}))}/>
+      {/* Keep each running bar mounted so it retains its own stop token and prompts. */}
+      {tabs.map(tab => (tab.id === active || quickRuns.has(tab.id)) &&
+        <QuickBar key={tab.id} active={tab.id === active ? tab.id : ''} hidden={prefs.hideCommands} commands={library.commands}
+          locked={busy || !!meta[tab.id]?.offline || tab.managed || tab.offered || tab.paused}
+          targetName={meta[tab.id]?.profile ? endpoint(meta[tab.id].profile!) : tab.id}
+          running={running => setQuickRunning(tab.id, running)} report={setError}
+          save={edit => store(lib => ({...lib,commands:edit(lib.commands)}))}/>)}
     </section>
     <FtpPanel active={active} visible={ftpOpen} onRunning={setFtpRunning} hide={() => { setFtpOpen(false); terminals.get(active)?.focus() }}/>
     <footer>
@@ -434,7 +445,7 @@ function App() {
       {meta[active]?.offline === 'disconnected' && <button className="reconnect" onClick={() => markOffline(active,'reconnecting')}>重新连接</button>}
       <div className="spacer"/>
       {selectedProfile && <span>{selectedProfile.encoding}　{selectedProfile.enter}</span>}
-      {active && <button disabled={!!quickTarget} aria-pressed={!prefs.hideCommands} title={prefs.hideCommands ? '显示快捷命令栏' : '隐藏快捷命令栏'}
+      {active && <button disabled={quickRuns.has(active)} aria-pressed={!prefs.hideCommands} title={prefs.hideCommands ? '显示快捷命令栏' : '隐藏快捷命令栏'}
         onClick={() => store(lib => ({...lib,prefs:{...lib.prefs,hideCommands:!lib.prefs.hideCommands}}))}><Zap/>快捷命令</button>}
       <button onClick={() => setTool('shortcuts')}><Keyboard/>快捷键</button>
     </footer>

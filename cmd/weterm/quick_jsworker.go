@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/dop251/goja"
@@ -25,7 +27,16 @@ type quickSource struct {
 	Body string
 	Vars map[string]string
 }
+
+// JSON cannot carry Infinity. Only the worker encodes it as -1, and
+// only for operations waiting for terminal output.
+const infiniteWait = -1
+const maxQuickMillis = int(math.MaxInt64 / int64(time.Millisecond))
+
+func waitsForOutput(op string) bool { return op == "exec" || op == "wait" || op == "expect" }
+
 type quickCall struct {
+	Patterns         []string `json:",omitempty"`
 	Op, Text, Marker string
 	Millis           int
 }
@@ -63,7 +74,6 @@ func (s *quickSession) script(body string, vars map[string]string) error {
 	}
 	scan := bufio.NewScanner(out)
 	scan.Buffer(nil, 512<<10)
-	count := 0
 	for scan.Scan() {
 		if err = s.ctx.Err(); err != nil {
 			return err
@@ -85,10 +95,6 @@ func (s *quickSession) script(body string, vars map[string]string) error {
 			}
 			continue
 		}
-		if count >= 1000 {
-			return errors.New("脚本操作超过 1000 次")
-		}
-		count++
 		result, err := s.invoke(call)
 		if err != nil {
 			return err
@@ -125,10 +131,26 @@ func limitQuickWorker(pid int) (windows.Handle, error) {
 }
 
 func (s *quickSession) invoke(c quickCall) (string, error) {
-	if c.Millis < 0 || c.Millis > 120000 {
-		return "", errors.New("时间应为 0–120000 毫秒")
+	if c.Millis > maxQuickMillis || (c.Millis < 0 && !(c.Millis == infiniteWait && waitsForOutput(c.Op))) {
+		return "", errors.New("无效的等待时间（毫秒）")
 	}
 	switch c.Op {
+	case "sendKey":
+		key, ok := terminalKeys[c.Text]
+		if !ok {
+			return "", errors.New("不支持的终端按键：" + c.Text)
+		}
+		return "", s.send(key)
+	case "expect":
+		if err := validateExpect(c.Patterns); err != nil {
+			return "", err
+		}
+		r, err := s.waitFor(c.Patterns, c.Millis)
+		if err != nil {
+			return "", err
+		}
+		data, err := json.Marshal(r)
+		return string(data), err
 	case "screen", "currentLine":
 		return s.view(c.Op == "currentLine")
 	case "input", "confirm", "message":
@@ -209,7 +231,7 @@ func evaluateQuick(src quickSource, dispatch func(quickCall) string) error {
 			_ = term.Set(prop, value)
 		}
 	}
-	for _, op := range []string{"send", "sendLine", "exec", "wait", "sleep", "input", "confirm", "message", "screen", "currentLine"} {
+	for _, op := range []string{"send", "sendLine", "sendKey", "exec", "wait", "expect", "sleep", "input", "confirm", "message", "screen", "currentLine"} {
 		_ = term.Set(op, func(args goja.FunctionCall) goja.Value {
 			text := func(i int) string {
 				v, ok := args.Argument(i).(goja.String)
@@ -223,12 +245,33 @@ func evaluateQuick(src quickSource, dispatch func(quickCall) string) error {
 				if i > 0 && goja.IsUndefined(v) {
 					return 10000
 				}
-				if !goja.IsNumber(v) || !(v.ToFloat() >= 0 && v.ToFloat() <= 120000) {
-					panic(vm.NewTypeError("时间应为 0–120000 毫秒"))
+				if !goja.IsNumber(v) {
+					panic(vm.NewTypeError("等待时间必须是毫秒数"))
+				}
+				ms := v.ToFloat()
+				if math.IsInf(ms, 1) && waitsForOutput(op) {
+					return infiniteWait
+				}
+				if !(ms >= 0 && ms <= float64(maxQuickMillis)) || (op == "expect" && math.Trunc(ms) != ms) {
+					panic(vm.NewTypeError("无效的等待时间（毫秒）"))
 				}
 				return int(v.ToInteger())
 			}
 			call := quickCall{Op: op}
+			if op == "expect" {
+				call.Patterns = jsPatterns(vm, args.Argument(0))
+				call.Millis = millis(1)
+				var observed quickMatch
+				if err := json.Unmarshal([]byte(dispatch(call)), &observed); err != nil {
+					panic(vm.NewGoError(err))
+				}
+				return vm.ToValue(map[string]any{"index": observed.Index, "matched": observed.Matched, "output": observed.Output, "timedOut": observed.TimedOut})
+			}
+			if op == "sendKey" {
+				if _, ok := terminalKeys[text(0)]; !ok {
+					panic(vm.NewTypeError("term.sendKey 不支持该按键"))
+				}
+			}
 			if op == "sleep" {
 				call.Millis = millis(0)
 			} else if op != "screen" && op != "currentLine" {

@@ -55,11 +55,31 @@ else term.message("未找到唯一的配置文件");
 - `term.send(text)` 不自动回车，`term.sendLine(line)` 自动回车，均不等待。`term.wait(text, timeoutMs = 10000)` 从最近一次发送或等待结束处起，返回直到指定文本首次出现的回显；同批剩余内容可继续等待。`exec` 和 `sendLine` 拒绝换行及控制字符。
 - `term.sleep(ms)` 延时；`term.input(title)` 返回单行输入；`term.confirm(text)` 返回布尔值；`term.message(text)` 显示消息。`term.host`、`term.port`、`term.username`、`term.localIP`、`term.ftpIP`、`term.ftpPort`、`term.ftpUser` 对应上述连接和 FTP 信息（FTP 未启动时相关属性为 `undefined`）。
 - 单次运行绑定点击时的连接，切换标签不会改变目标。已委托、已断开的连接不可执行。执行期间锁定该连接的手动输入和委托，可点「停止」；停止不会撤回已发出的命令。断开、超时或回显被截断会终止运行。
-- 脚本由同一 EXE 的独立子进程执行，不提供 WebView、Node.js、文件或系统命令接口。单次运行最长 120 秒，脚本进程内存上限 256 MiB，最多 1000 次终端 API 调用（不含上述三种打印），累计发送不超过 1 MiB。
+- 脚本由同一 EXE 的独立子进程执行，不提供 WebView、Node.js、文件或系统命令接口。脚本没有整体时限、累计调用次数、累计发送量或发送频率限制。每个标签可独立运行一个任务；切换标签不会停止后台脚本，返回对应标签点击「停止」即可中断，不会向设备发送 Ctrl+C。后台脚本的交互弹窗等切回该标签再处理。单个脚本进程仍限制为 256 MiB，单次发送最多 65536 字节。高频操作请自行控制节奏。
+
+### 等待回显和发送按键
+
+`term.expect(markers, timeoutMs = 10000)` 与 `term.wait()` 共用读取位置。匹配区分大小写的字面串（1–32 个非空串，合计最多 4096 个 UTF-8 字节），按已收到的文本中最早出现的位置选择，同位置按数组顺序。过滤常见 ANSI 转义，换行归一为 LF，保留缩进。命令本身的回显也会命中，请选择不出现在输入里的标记。
+
+```js
+// 示例：按实际设备的提示符调整，并限制翻页次数。
+term.sendLine('display interface brief');
+for (let page = 1; page <= 20; page++) {
+    const r = term.expect(['---- More ----', '<SW1>', 'Error:'], 5000);
+    term.log(r.output);
+    if (r.timedOut) { term.warn('等待超时，先检查设备状态，不重发'); break; }
+    if (r.index !== 0 || page === 20) break;
+    term.sendKey('Space');
+}
+```
+
+- 命中时 `index` 是从 0 开始的下标，`matched` 是命中的字符串，`output` 包含截至匹配结束的文本，`timedOut` 为 `false`。连续等待会读取上次匹配后尚未消费的文本。新的发送动作会从当时的输出位置重新开始。
+- 超时返回 `{index: -1, matched: "", output: "已收到的部分回显", timedOut: true}`，本次回显已消费，不自动重发。超时参数为非负整数毫秒，0 只检查已有输出。`term.expect()`、`term.wait()` 和 `term.exec()` 可显式传 `Infinity` 无限等待（省略仍为 10 秒），`term.sleep()` 接受有限毫秒数。断线、手动停止、历史截断或单次等待回显超过 1 MiB 仍会中止运行。`term.wait()` 超时仍中止脚本。
+- `term.sendKey(key)` 不额外回车，支持 `Enter`、`Space`、`Tab`、`Backspace`、`Escape`、`Ctrl+C`、`Up`、`Down`、`Left`、`Right`，区分大小写。回车和退格遵循会话设置。
 
 ### JavaScript 公共脚本
 
-在「设置 → 打开 JS 脚本目录」中打开 `%APPDATA%\WinderShell\scripts`，用外部编辑器保存 UTF-8 `.js` 文件。只导入可信脚本：模块顶层代码会执行，也可以调用当前连接的 `term`。
+在「设置 → 打开 JS 脚本目录」中打开 `%APPDATA%\WinderShell\scripts`，用外部编辑器保存 UTF-8 `.js` 文件。打开目录时会补齐缺失的 `windershell.d.ts` 和 `jsconfig.json`，不会覆盖已有文件。用 VS Code 打开整个 `scripts` 文件夹，输入 `term.` 查看中文提示。只导入可信脚本：模块顶层代码会执行，也可以调用当前连接的 `term`。
 
 例如，新建 `huawei.js`，只识别指定设备的系统视图，不把接口子视图或未发送的命令当成系统提示符：
 

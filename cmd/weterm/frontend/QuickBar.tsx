@@ -7,7 +7,7 @@ import './quick.css'
 type Save = (edit: (items: QuickCommand[]) => QuickCommand[]) => Promise<boolean>
 type Props = {
   active: string; targetName: string; locked: boolean; hidden: boolean; commands: QuickCommand[]
-  running: (id: string) => void; report: (msg: string) => void; save: Save
+  running: (started: boolean) => void; report: (msg: string) => void; save: Save
 }
 type Run = { id: string; token: string; title: string }
 const colors = [['default','默认'], ['blue','蓝'], ['green','绿'], ['orange','橙'], ['red','红']]
@@ -75,6 +75,9 @@ function Editor({initial,close,save}: {initial:QuickCommand; close:()=>void; sav
         <p>term.log("当前视图", term.currentLine()) 非阻塞打印；term.warn() 警告，term.error() 错误。支持多个参数、对象和数组，不会中止脚本。</p>
         <p>term.screen() 读取当前屏幕，term.currentLine() 读取光标所在行。用 <code>import * as hw from './huawei.js'</code> 引用可信脚本（设置 → 打开 JS 脚本目录）。</p>
         <p>term.exec(命令, 超时毫秒, 结束文本) 返回新回显，默认等常见提示符，超时默认 10 秒。交互命令请用 sendLine 配合 wait。</p>
+        <p>脚本不限时，每个标签独立运行。等待参数可传 Infinity，点击当前标签的「停止」中断。</p>
+        <p>term.expect(["---- More ----", "&lt;SW1&gt;"], 5000) 等待任一字面串，返回 index、matched、output、timedOut。超时 index 为 -1，不中止脚本。避开命令自身的回显。</p>
+        <p>term.sendKey("Space") 发送特殊键：Enter、Space、Tab、Backspace、Escape、Ctrl+C、Up、Down、Left、Right。</p>
         <code>term.send(text) · term.sendLine(text) · term.wait(text, ms) · term.sleep(ms) · term.input(title) · term.confirm(text) · term.message(text)</code>
       </details>}
       {error && <div role="alert">{error}</div>}
@@ -124,12 +127,12 @@ export function QuickBar({active,targetName,locked,hidden,commands,running,repor
     if (locked || pending.current || drag.current) return
     const task = {id:active,token:crypto.randomUUID(),title:`${q.name} · ${targetName}`}
     pending.current = task
-    setMenu(undefined); setRun(task); running(active); report('')
+    setMenu(undefined); setRun(task); running(true); report('')
     try { await bridge.runQuick(active,task.token,q) }
     catch (e) { report(`${task.title}：${String(e).slice(0,500)}`) }
     finally {
       pending.current = undefined
-      running(''); setRun(undefined); setPrompt(undefined)
+      running(false); setRun(undefined); setPrompt(undefined)
     }
   }
   function stop() {
@@ -151,7 +154,8 @@ export function QuickBar({active,targetName,locked,hidden,commands,running,repor
       return next
     })
   }
-  if ((!active || hidden) && !run) return null
+  // Keep background prompts pending until this tab is selected again.
+  if (!active || (hidden && !run)) return null
   return <div className="quick-bar" role="group" aria-label="快捷命令">
     {run && <><Zap/><span role="status">执行中：{run.title}</span><button className="quick-stop" onClick={stop}><Square/>停止</button></>}
     <div className="quick-buttons" hidden={!!run}>
