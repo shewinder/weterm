@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -119,6 +120,8 @@ func (s *quickSession) invoke(c quickCall) (string, error) {
 		return "", errors.New("时间应为 0–120000 毫秒")
 	}
 	switch c.Op {
+	case "screen", "currentLine":
+		return s.view(c.Op == "currentLine")
 	case "input", "confirm", "message":
 		return s.ask(c.Op, c.Text)
 	case "sleep":
@@ -184,7 +187,7 @@ func evaluateQuick(src quickSource, dispatch func(quickCall) string) error {
 			_ = term.Set(prop, value)
 		}
 	}
-	for _, op := range []string{"send", "sendLine", "exec", "wait", "sleep", "input", "confirm", "message"} {
+	for _, op := range []string{"send", "sendLine", "exec", "wait", "sleep", "input", "confirm", "message", "screen", "currentLine"} {
 		_ = term.Set(op, func(args goja.FunctionCall) goja.Value {
 			text := func(i int) string {
 				v, ok := args.Argument(i).(goja.String)
@@ -206,7 +209,7 @@ func evaluateQuick(src quickSource, dispatch func(quickCall) string) error {
 			call := quickCall{Op: op}
 			if op == "sleep" {
 				call.Millis = millis(0)
-			} else {
+			} else if op != "screen" && op != "currentLine" {
 				call.Text = text(0)
 			}
 			if op == "exec" || op == "wait" {
@@ -219,7 +222,7 @@ func evaluateQuick(src quickSource, dispatch func(quickCall) string) error {
 			switch op {
 			case "confirm":
 				return vm.ToValue(result == "true")
-			case "input", "exec", "wait":
+			case "input", "exec", "wait", "screen", "currentLine":
 				return vm.ToValue(result)
 			}
 			return goja.Undefined()
@@ -228,6 +231,20 @@ func evaluateQuick(src quickSource, dispatch func(quickCall) string) error {
 	if err := vm.Set("term", term); err != nil {
 		return err
 	}
-	_, err := vm.RunScript("quick.js", src.Body)
+	body, name := src.Body, "quick.js"
+	// Skip bundling ordinary scripts. Only esbuild parses module declarations.
+	if strings.Contains(body, "import") || strings.Contains(body, "export") {
+		js, mapping, err := bundleQuick(body)
+		if err != nil {
+			return err
+		}
+		name = "bundle.js"
+		body = js + "\n//# sourceMappingURL=bundle.js.map\n"
+		vm.SetParserOptions(parser.WithSourceMapLoader(func(string) ([]byte, error) { return mapping, nil }))
+	}
+	_, err := vm.RunScript(name, body)
+	if exception, ok := err.(*goja.Exception); ok {
+		return errors.New(exception.String())
+	}
 	return err
 }

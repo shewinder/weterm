@@ -496,7 +496,7 @@ async function quickSmoke(id:string, term:Terminal) {
   input('.quick-prompt input','456')
   click('.quick-prompt .primary')
   await wait('expanded command',async () => (await bridge.smokeScreen(id)).screen.includes('test-456-127.0.0.1') && exists('.quick-buttons:not([hidden]) .quick-add'))
-  await create('解析',`const out=term.exec("item=123",2000,"123"); term.sleep(300); term.sendLine("parsed-"+out.split("=")[1]);`,true)
+  await create('解析',`const out=term.exec("item=123",2000,"123"); term.sleep(300); if (!term.screen().includes("item=123") || typeof term.currentLine() !== "string") throw Error("screen"); term.sendLine("parsed-"+out.split("=")[1]);`,true)
   click('.quick-item:last-child')
   await wait('JS returned output',async () => (await bridge.smokeScreen(id)).screen.includes('parsed-123') && !term.options.disableStdin && exists('.quick-buttons:not([hidden]) .quick-add'))
   await create('等待','term.sleep(9000)',true)

@@ -42,6 +42,7 @@ export function Settings({ prefs, update, manage }: {prefs: Preferences; update:
     </select></label>
     <label>自动记录会话<input aria-label="自动记录会话" type="checkbox" checked={prefs.autoLog} onChange={e => update({...prefs,autoLog:e.target.checked})}/></label>
     <button className="secondary" onClick={() => { setLogError(''); void agentBridge.openSessionLogDirectory().catch(e => setLogError(String(e))) }}>打开日志目录</button>
+    <button className="secondary" onClick={() => { setLogError(''); void agentBridge.openScriptDir().catch(e => setLogError(String(e))) }}>打开 JS 脚本目录</button>
     {logError && <div role="alert">{logError}</div>}
     <label>开发模式 · 显示 IPC 调试信息<input type="checkbox" checked={prefs.debug} onChange={e => update({...prefs,debug:e.target.checked})}/></label>
   </div>

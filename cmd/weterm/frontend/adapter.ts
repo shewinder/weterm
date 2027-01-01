@@ -174,6 +174,7 @@ export const WeTermBridge = {
   localIP: bind<[string], string>("WeTermBridge.LocalIP", (id: string) => [id]),
   mcpReady: bind<[], boolean>("WeTermBridge.MCPReady", () => []),
   openFTPDirectory: bind<[], void>("WeTermBridge.OpenFTPDirectory", () => []),
+  openScriptDir: bind<[], void>("WeTermBridge.OpenScriptDir", () => []),
   openSessionLog: bind<[string], void>("WeTermBridge.OpenSessionLog", (id: string) => [id]),
   openSessionLogDirectory: bind<[], void>("WeTermBridge.OpenSessionLogDirectory", () => []),
   peers: bind<[], string[]>("WeTermBridge.Peers", () => []),

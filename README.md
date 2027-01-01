@@ -48,11 +48,35 @@ if (files.length === 1) term.exec("dir " + files[0][1]);
 else term.message("未找到唯一的配置文件");
 ```
 
+- `term.screen()` 返回当前连接已渲染的终端画面（以 LF 分行，不含滚动历史），`term.currentLine()` 返回光标所在的整行，保留缩进及已输入的文字。两者不发送按键，不消费 `wait` 的输出；最多等 2 秒同步**已收到**的回显，超时中止。它们不等待未来输出，发送后请先用 `exec` 或 `wait` 等到目标提示符。
 - `term.exec(line, timeoutMs = 10000, endText = "")` 发送单行并回车，返回从发送时起的新回显（含命令回显及结束标记，移除常见 ANSI 转义、统一为 LF）。默认根据末行 `<设备>`、`[设备]`、`#`、`$`、`>` 等提示符和 100 毫秒静默判断结束，并非设备执行成功的保证。特殊提示符可传入确切结束文本。注意避免匹配命令自身的回显。
 - `term.send(text)` 不自动回车，`term.sendLine(line)` 自动回车，均不等待。`term.wait(text, timeoutMs = 10000)` 从最近一次发送或等待结束处起，返回直到指定文本首次出现的回显；同批剩余内容可继续等待。`exec` 和 `sendLine` 拒绝换行及控制字符。
 - `term.sleep(ms)` 延时；`term.input(title)` 返回单行输入；`term.confirm(text)` 返回布尔值；`term.message(text)` 显示消息。`term.host`、`term.port`、`term.username`、`term.localIP`、`term.ftpIP`、`term.ftpPort`、`term.ftpUser` 对应上述连接和 FTP 信息（FTP 未启动时相关属性为 `undefined`）。
 - 单次运行绑定点击时的连接，切换标签不会改变目标。已委托、已断开的连接不可执行。执行期间锁定该连接的手动输入和委托，可点「停止」；停止不会撤回已发出的命令。断开、超时或回显被截断会终止运行。
 - 脚本由同一 EXE 的独立子进程执行，不提供 WebView、Node.js、文件或系统命令接口。单次运行最长 120 秒，脚本进程内存上限 256 MiB，最多 1000 次终端 API 调用，累计发送不超过 1 MiB。
+
+### JavaScript 公共脚本
+
+在「设置 → 打开 JS 脚本目录」中打开 `%APPDATA%\WinderShell\scripts`，用外部编辑器保存 UTF-8 `.js` 文件。只导入可信脚本：模块顶层代码会执行，也可以调用当前连接的 `term`。
+
+例如，新建 `huawei.js`，只识别指定设备的系统视图，不把接口子视图或未发送的命令当成系统提示符：
+
+```js
+export function isSystemView(name) {
+    const line = term.currentLine().trim();
+    return [`[${name}]`, `[~${name}]`, `[*${name}]`].includes(line);
+}
+```
+
+在 JS 快捷命令中显式导入（将 SW1 换成实际设备名）：
+
+```js
+import { isSystemView } from './huawei.js';
+if (isSystemView('SW1')) term.sendLine('display this');
+else term.message('请先进入 SW1 的系统视图');
+```
+
+快捷命令从脚本根目录解析相对路径，模块内从自身目录解析。支持静态命名、别名、默认、整库及副作用导入，模块在一次运行中只初始化一次，下次运行重新读取。仅支持目录内普通 `.js` 文件，不支持链接、循环依赖、动态导入、npm 或网络模块。每次最多加载 128 个公共脚本，源码合计最多 1 MiB。运行不需要 Node.js。
 
 ## 构建与验证
 

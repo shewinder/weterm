@@ -5,6 +5,7 @@ go 1.27.3
 require (
 	github.com/dop251/goja v0.0.0-20261229123615-bc4beeab621b
 	github.com/egoist/mygo v1.0.0-beta.17
+	github.com/evanw/esbuild v0.25.12
 	github.com/fclairamb/ftpserverlib v0.35.1
 	github.com/google/jsonschema-go v0.4.3
 	github.com/modelcontextprotocol/go-sdk v1.9.1

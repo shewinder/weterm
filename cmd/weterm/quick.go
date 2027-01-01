@@ -142,7 +142,9 @@ func (b *WeTermBridge) RunQuick(ctx context.Context, id, token string, q QuickCo
 			return "", ctx.Err()
 		}
 	}
-	s := quickSession{ctx: ctx, t: c.t, cursor: cursor, ask: ask}
+	s := quickSession{ctx: ctx, t: c.t, cursor: cursor, ask: ask,
+		view: func(lineOnly bool) (string, error) { return n.quickView(ctx, c, lineOnly) },
+	}
 	vars := map[string]string{"host": c.host, "port": strconv.Itoa(c.port), "username": c.username, "local_ip": c.t.LocalIP()}
 	if f := b.ftp.Snapshot(); f.Running {
 		addr := f.Config.IP
@@ -178,6 +180,7 @@ func (b *WeTermBridge) RunQuick(ctx context.Context, id, token string, q QuickCo
 }
 
 type quickSession struct {
+	view    func(bool) (string, error)
 	ctx     context.Context
 	t       *live.Terminal
 	cursor  int
